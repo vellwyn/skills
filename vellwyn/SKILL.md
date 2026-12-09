@@ -6,7 +6,7 @@ description: >-
   save, find or update something there.
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.7.0"
   homepage: https://vellwyn.com
 ---
 
@@ -19,18 +19,22 @@ list of commands, flags, output shapes and exit codes is in [references/commands
 ## 1. Check the setup first
 
 1. Run `vellwyn auth status --json`. If the command is not found, use `npx -y @vellwyn/cli` in its place.
-2. On success it prints the server, the workspace and the token's prefix. Carry on.
+2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.7.0.
+   - **If `cli.version` is not `0.7.0`**, your copy of this guide doesn't match the installed CLI. Read the matching
+     guide with `vellwyn skill show` (and `vellwyn skill show --file references/commands.md` for details) and follow it
+     instead of this file. Do the same if any command prints that the skill was updated.
+   - **If `cli.updateAvailable` is `true`**, tell the user once that a newer Vellwyn CLI is available and that they can
+     update it with `cli.updateCommand`. Don't run it yourself unless they ask. Carry on with the installed CLI.
 3. If it fails with `NOT_LOGGED_IN` (exit 3), or the token is rejected, **stop and ask the user to log in themselves**:
    they create an API token in **Settings > API tokens** in Vellwyn (Read for searching and reading, Read & write
    for changes) and run `vellwyn auth login --token-stdin` in their own terminal. For a self-hosted server they add
-   `--url <server address>`; without `--url` the CLI talks to Vellwyn Cloud.
-4. **Never ask the user to paste a token into the chat, and never print, log, store or echo one.** Don't read the
-   CLI's config file either.
+   `--url <server address>`; without `--url` the CLI talks to Vellwyn Cloud. The version check waits until they have.
+4. **Never ask for a token in the chat, and never print, log, store or echo one.** Don't read the CLI's config file.
 
 ## 2. If Vellwyn MCP tools are connected, use them
 
-If your tool list has Vellwyn tools (for example from a `vellwyn` MCP server, started by `vellwyn mcp` or connected to
-the server's `/api/v1/mcp` address), prefer them. Everything below still applies; only the call differs.
+If your tool list has Vellwyn tools (a `vellwyn` MCP server started by `vellwyn mcp`, or the server's `/api/v1/mcp`
+address), prefer them; everything below still applies, only the call differs.
 
 | CLI | MCP tool |
 | --- | --- |
@@ -38,22 +42,33 @@ the server's `/api/v1/mcp` address), prefer them. Everything below still applies
 | `tree` | `list_tree` |
 | `search` | `search_notes` |
 | `page get` | `read_page` |
+| `canvas get`, `canvas edit`, `canvas diagram` | `read_canvas`, `edit_canvas`, `add_diagram` |
 | `page create` | `create_page` |
-| `page append` | `append_page` |
-| `page update` | `update_page` |
-| `page trash` | `trash_page` |
-| `db list` | `list_databases` |
-| `db get` | `query_database` |
+| `page append`, `page attach` | `append_page`, `attach_file` (base64, up to 5 MB) |
+| `page edit`, `page check`, `page insert` | `edit_blocks` (`page check` and `page insert` send one op) |
+| `page update`, `page trash` | `update_page`, `trash_page` |
+| `db list`, `db get` | `list_databases`, `query_database` |
 | `db row add`, `db row update` | `upsert_database_row` (omit `rowId` to add, pass it to update) |
+| `db row import`; `db row trash` | `upsert_database_rows` (up to 100 rows per call); `trash_database_row` |
+| `db view add`, `db view update`, `db view delete` | `add_view`, `update_view`, `delete_view` |
+| `db create` | `create_database` |
+| `db prop add`, `db prop update`, `db prop delete` | `add_database_property`, `update_database_property`, `delete_database_property` |
+| `activity`, `activity undo` | `list_activity`, `undo_activity` |
+| `trash list`, `trash restore` | `list_trash`, `restore` |
+| `review list`, `review done` | `list_unreviewed`, `mark_reviewed` |
+| `capture`, `capture list` | `capture`, `list_captures` |
+| `templates` | `list_templates` |
+| `tasks`; `tasks start`, `tasks done`, `tasks todo` | `daily_tasks`; `set_task_stage` |
 
-`capture` has no MCP tool. On a read-only token the write tools answer that the token has no write scope.
+On a read-only token the write tools answer that the token has no write scope. The MCP `capture` tool needs the write
+scope or the capture permission.
 
 ## 3. Using the CLI
 
 - Always add `--json`. Results are one JSON document on stdout; on failure stdout is empty and stderr holds
   `{"error":{"code":"...","message":"..."}}`.
 - Exit codes: `0` ok. `1` other failure (network, server, rate limit). `2` the request was wrong (bad flag, bad cell
-  value, body too large, page holds blocks Markdown can't keep); read the message, it usually says what is valid. `3` no
+  value, body too large, page holds blocks Markdown can't keep, a database change that needs `--confirm`); read the message, it usually says what is valid. `3` no
   login, a bad token, a read-only token used to write, or a plan or account problem: tell the user, don't retry. `4` the
   ID doesn't exist (any more): search again, don't guess IDs.
 - Long text goes through `--file <path>` or `--stdin`, not `--body`, so quoting can't break it. Give only one of
@@ -67,17 +82,18 @@ the server's `/api/v1/mcp` address), prefer them. Everything below still applies
   If `indexing` is true in the answer, recent edits may not be searchable yet.
 - `vellwyn tree --depth 2 --json` shows the folders and pages (add `--parent <id>` to look inside one,
   `--kind folder` to list only folders, `--rows` to include database rows). Use it to orient yourself or pick a parent.
-- `vellwyn workspace --json` gives the workspace name, the user's role, `inboxFolderId`, `archiveFolderId` and counts.
-  Notes are organised by default in PARA folders (Projects, Areas, Resources, Archive) next to an Inbox.
-- Trashed items are hidden unless you pass `--trashed`.
+- `vellwyn workspace --json` gives the name, the user's role, `inboxFolderId`, `archiveFolderId`, counts and `budget`
+  (the token's daily change limit, see section 11). Notes are organised by default in PARA folders (Projects, Areas, Resources, Archive) next to an Inbox. Trashed items are hidden unless you pass `--trashed`.
 
 ## 5. Read
 
 - `vellwyn page get <pageId> --json` returns the metadata and the whole page as Markdown in `markdown`. A database row is
   a page too: it also has `databaseId` and `cells`.
-- `--blocks` adds a flat list of blocks (`id`, `type`, `text`) when you need to point at a block.
-- Only pages can be read this way. For a database use `db get`; for a folder use `tree --parent <id>`.
-- The `origin` field tells you whether an AI wrote the page and whether a person has reviewed it yet.
+- `--blocks` adds a list of every block (`id`, `type`, `parentId`, `text`, `markdown`, and `label` for a database, daily
+  tasks list or canvas frame) when you need to point at a block or edit one.
+- Only pages can be read this way. For a database use `db get`; for a folder use `tree --parent <id>`. The `origin` field tells you whether an AI wrote the page and whether a person has reviewed it yet.
+- **Canvas pages.** `page get` shows `mode` (`page` or `canvas`); a `canvas` page (a whiteboard) holds only its page note as Markdown there, and a `hint` points to `vellwyn canvas get <pageId> --json` (`read_canvas`): an `outline` sentence, then `elements` in reading order (`id`, `type`, `text`, `frame`, `madeBy`, `box`) and connector `edges`. Above 150 elements you get a summary of frames and regions: read one frame with `--frame <id>`, or find elements with `--query <words>` (both add each element's nearest neighbours); `--full` reads up to 5,000. Pen strokes read as drawings, images by their alt text. Search hits on a canvas page have `mode: canvas`. `page create --canvas` makes a whiteboard; its body becomes the page note. Pen strokes stay as the person drew them.
+- **Editing a canvas.** Read it first, then send one `vellwyn canvas edit <pageId> --ops-file ops.json` (`edit_canvas`): a list of ops (`add` note, text, shape or frame, `connect`, `setText`, `style`, `move`, `resize`, `duplicate`, `delete`, `arrange`), all or nothing, one undo step. Give a new element a `ref` and use it later in the same call, so one call can add notes and connect them. Say where with one place word (`in`, `rightOf`, `leftOf`, `above`, `below`, `newFrame`, `at`), or leave it out for the next free spot; style words (`color`, `size`, `fill`, `mode`, arrows) are checked per type. The page note (id `page`) is the page body: edit it with `page edit`. A `delete` of more than 5 elements, of anything a person made, or too big to undo needs `--confirm` after you asked the user. Undo with `activity undo`. For a flowchart or state diagram write Mermaid and run `vellwyn canvas diagram <pageId> --file flow.mmd` (`add_diagram`): it is laid out for you, and `nodeIds` maps Mermaid ids to elements; other Mermaid types fail with `UNSUPPORTED_DIAGRAM`. `arrange` also lays shapes out as a `tree` or `flow`. Put an image on the board with `page attach <pageId> <file> --canvas`; show a frame in a page with a `frameBlock` op. Details in `references/commands.md`.
 
 ## 6. Write safely
 
@@ -85,47 +101,73 @@ the server's `/api/v1/mcp` address), prefer them. Everything below still applies
   --file note.md --json`. The user files it later. Otherwise pass `--parent <folderId>` (a folder or page, never a
   database).
 - **To add to an existing page use `page append`.** It adds blocks at the end and leaves everything else untouched.
+- **To change part of a page use `page edit`** (`edit_blocks`): by block ID, insert, replace, delete, tick a to-do or set
+  one block's text, all or nothing, and what a person is typing elsewhere on the page is kept. Table cells have no IDs:
+  replace the whole table block. `page check` and `page insert` are shortcuts for one op.
 - **`page update --body/--file/--stdin` replaces the whole body.** Do it only when the user asked for a rewrite:
   read the page first, keep everything they didn't ask to change, and say what you replaced. `page update` can also
   change `--title` and move the page with `--parent <id>` (`--parent root` moves it to the top level) without touching
   the body.
 - If an update is refused with `CONTAINS_PROTECTED_BLOCKS` (exit 2), the page holds blocks that Markdown can't carry
-  (an embedded database, a daily tasks list or a canvas frame). Use `append` instead. Add `--force` only if the user
-  agrees to losing those blocks.
+  (an embedded database, a daily tasks list or a canvas frame). Use `page edit` or `append` instead. Add `--force` only if
+  the user agrees to losing those blocks.
 - **Leave the AI-written mark alone.** Pages and rows you create are marked "written by AI" until a person reviews
   them. Don't pass `--as-user` or `--reviewed` unless the user tells you to.
-- **`page trash` is the only delete.** It moves the page to Trash, where the user can restore it. Confirm with the user
+- **`page trash` (and `db row trash` for a row) is the only way to remove a note.** It moves it to Trash, where the user can restore it. Confirm with the user
   before trashing anything they didn't name, and never trash to "clean up" on your own.
-- Before overwriting or trashing, make sure the ID came from this workspace's results and the title matches what the user
-  meant.
-- Titles are limited to 200 characters. Folders have no body: `--kind folder` takes a title and a parent only.
+- Before overwriting or trashing, check that the ID came from this workspace's results and the title is what the user meant.
+- Titles are limited to 200 characters. A folder has no body: `--kind folder` takes a title and a parent only.
 
 ## 7. Databases
 
 1. `vellwyn db list --json` lists databases (`id`, `title`, `propertyCount`, `rowCount`).
 2. **Before writing a row, read its schema:** `vellwyn db get <dbId> --limit 5 --json`. `properties` lists every
-   property's `name`, `type` and, for select-like types, its `options`. `views` lists saved views, `rows` has the rows
+   property's `name`, `type` and, for select-like types, its `options` (name and `color`). `views` lists saved views, `rows` has the rows
    with `cells` keyed by property name. Page through rows with `--limit` (up to 200, default 100) and `--offset`;
-   `--search <text>` filters; `--view <viewId>` applies a saved view's filters and sorting.
+   `--search <text>` filters; `--view <viewId>` applies a saved view's filters and sorting. Person cells hold user IDs;
+   a `people` map in the answer gives each one's name and email.
 3. Add a row: `vellwyn db row add <dbId> --title "Row title" --prop "Status=In progress" --prop "Tags=a, b" --json`.
    Update one: `vellwyn db row update <dbId> <rowId> --prop "Status=Done" --json`. Both return the row's
-   `rowId` and its `cells`. A row can also carry a Markdown body on creation (`--body`, `--file`, `--stdin`).
+   `rowId`, its `cells` and `createdOptions`. A row can also carry a Markdown body on creation (`--body`, `--file`, `--stdin`).
 4. `--prop "Name=Value"`: the name is the property's name (case doesn't matter), or its ID. Only the properties you give
    are changed on update. An empty value (`--prop "Due="`) clears the cell. The title is set with `--title`, not `--prop`.
+5. **Unknown options.** By default an option that doesn't exist is rejected (exit 2) with the list of valid ones. If the
+   user asked for that value ("mark it Urgent"), add `--create-options` (`createOptions: true`) and it is created in the
+   same write. **Tell the user about every entry in `createdOptions`.** Don't create options the user didn't ask for.
+6. **Delete a row with `vellwyn db row trash <dbId> <rowId>`:** it goes to Trash and the user can restore it.
 
-What each type accepts from the CLI (values arrive as text):
+What each type accepts (values arrive as text from the CLI):
 
 | Type | Value |
 | --- | --- |
 | text, url | any text |
 | number | digits, such as `5` or `2.5` |
 | checkbox | `true`, `yes`, `1` or `false`, `no`, `0` |
-| select, status | one option name or ID. An unknown option is rejected with exit 2 and the list of valid options: **options are never created for you**, so ask the user before suggesting a new one |
+| select, status | one option name or ID |
 | multi-select | option names separated by commas: `a, b` |
-| date, person | can't be set with `--prop` (text is not accepted); with MCP, date takes `{"start": "2026-12-08"}` (optional `"end"`), person takes a list of user IDs |
+| date | `2026-12-08`, or with a time and a zone: `2026-12-08T14:30+07:00` or `...Z` (a time without a zone is rejected); a range uses `..` or `->`: `2026-12-08..2026-12-10`. Resolve "tomorrow" yourself |
+| person | member emails or names, separated by commas: `ana@example.com, Ben`; a name that fits two members is rejected with both listed. MCP also takes user IDs |
 | created or edited time, created or edited by, started or completed time | read-only; setting one is rejected |
 
 An unknown property name is also rejected, with the list of valid properties and their types.
+
+### Changing a database's structure
+
+- **Don't add, change or delete properties unless the user asked.** Read the schema first with `db get`.
+- `vellwyn db create --title "Tasks" --prop-def "Priority:select:High,Medium,Low" --prop-def "Due:date" --json` makes a
+  database (`--kanban` for a board, `--inbox` or `--parent <id>` for where). `vellwyn db prop add`, `db prop update` and
+  `db prop delete` change one property; types, number formats and option colors are in the reference.
+- **Confirmation.** Deleting a property, changing a type that would clear values and removing options can't be undone
+  from Trash. Without `--confirm` (`confirm: true`) they are refused with `CONFIRM_REQUIRED` (exit 2) and the number of
+  cells that would be cleared. **Ask the user, then repeat with `--confirm`.** If the user has told you to go ahead
+  without asking (for this task, or as a standing instruction for autonomous work), pass `--confirm` straight away.
+- A new option, a rename or a recolor needs no confirmation.
+- **More than a few rows: one call.** `vellwyn db row import <dbId> --file rows.json` (or `--csv rows.csv`) and
+  `upsert_database_rows` take up to 100 rows `{rowId?, title?, cells?}`; all are checked first and one bad row refuses
+  the call, naming its index. One Undo. No templates: use `upsert_database_row` with `templateId`.
+- **Views use property and option names.** `vellwyn db view add <dbId> --name "Open" --file view.json` takes `filter`,
+  `sorts`, `groupBy` and `columns`; `db view update` replaces only the parts you give (`filter: null` clears). One
+  condition `{property, operator, value}` is a valid `filter`. A board is a `kanban` view grouped by a select or status.
 
 ## 8. Markdown that survives
 
@@ -142,16 +184,60 @@ Bodies are written and read as Markdown. These keep their structure:
   exactly as you read them. A bare link on its own line becomes a bookmark.
 
 What does not: a database can't be created from Markdown (it comes back as a plain link), and colors, alignment and
-column widths are lost. Never rewrite a page you read in order to "tidy" it: you would lose those.
+column widths are lost. Never rewrite a page you read in order to "tidy" it: you would lose those; edit single blocks
+with `page edit` instead.
 
 ## 9. Limits
 
-A request body can be at most 512 KB. Each token may make 120 reads and 60 writes a minute; beyond that the answer is a
-`RATE_LIMITED` error (exit 1, HTTP 429): wait a bit and retry, and prefer one `page append` of many blocks to many small
-writes. `db get` returns at most 200 rows per call.
+A request body is at most 512 KB (`attach_file` excepted). A token may make 120 reads and 60 writes a minute; beyond that
+the answer is `RATE_LIMITED` (exit 1, HTTP 429): wait, retry, and prefer one big `page append`. `db get` returns at most
+200 rows. `page attach` takes up to 50 MB; `QUOTA_EXCEEDED` (exit 3) is a storage limit for the user.
 
 ## 10. Capture
 
 For "save this link for later" or "jot this down", `vellwyn capture --url "https://..." --note "why it matters" --json`
-puts it in the user's Vellwyn capture queue to file later (`--text <text>` or `--stdin` for plain text). It returns an
-`id` and a `status`. A capture-only API token can do only this.
+puts it in the user's capture queue to file later (`--text <text>` or `--stdin` for plain text). It returns an `id` and a
+`status`. A capture-only API token can do only this.
+
+## 11. Working on your own
+
+When the user lets you work through a task without checking every step:
+- Every change you make through a token is kept in an activity log for 30 days. After a mistake, run
+  `vellwyn activity --json` (`list_activity`) to find it, then `vellwyn activity undo <id> [<id>...] --json`
+  (`undo_activity`: `id`, `ids`, or `since`, e.g. `--since 30m`). A batch goes newest first and stops at the first
+  failure: read `failed` and `remaining`. Undo your own mistakes first.
+- Prefer `page edit` (`edit_blocks`) and `page append` to rewriting a page.
+- People with the page open watch your edits as a cursor labelled with the token's name: name tokens clearly.
+- Ask before destructive changes (deleting a property, a change that clears values, replacing or deleting a database,
+  daily tasks or canvas frame block, or replacing a table that has merged cells, colors or widths) unless the user has
+  told you to act without asking; only then pass `--confirm`.
+- `UNDO_CONFLICT` (exit 2) means a person changed that item after you did. Stop, tell the user and repeat with
+  `--force` only after their yes; it applies to the whole batch.
+- A token can have a daily change limit (rolling 24 hours; a row batch counts as many): read `budget` in `vellwyn
+  workspace` (`workspace_info`) before a big job. `BUDGET_EXCEEDED` (exit 1) gives the next time: stop, tell the user.
+- New captures: run `vellwyn capture list --status done --json` (`list_captures`) and file each page it made: `page
+  update <pageId> --parent <folderId>` (`update_page` with `parentId`). A `failed` capture has an `error`; tell the user.
+- Unreviewed items (made by AI or by a capture): `vellwyn review list --json` (`list_unreviewed`). Never run `review
+  done` (`mark_reviewed`) unless the user asks: marking is how a person says "I checked this".
+- Something trashed by mistake: `vellwyn trash list` and `vellwyn trash restore <id>` (`restore`). A database row can
+  only be restored while its database is out of the Trash, so restore the database first.
+- What changed since your last run: start with `vellwyn changes --json` (`list_changes`; the last 24 hours unless you
+  pass an earlier `--since`) and keep the `cursor`; next run pass it back (`--cursor`). Keep going while `hasMore`.
+- What links to a page: `vellwyn page backlinks <pageId> --json` (`get_backlinks`); read it before moving, renaming or
+  trashing a page. If `indexing` is true the list may be partial.
+
+## 12. Templates and daily tasks
+
+- **Templates.** When the user names a template ("make a meeting note"), or a database has row templates, run `vellwyn
+  templates --json` (page templates) or `vellwyn templates --db <dbId> --json` (that database's row templates;
+  `isDefault` is the one the app uses for its New button) and pass the `id`: `page create --template <id>` or
+  `db row add <dbId> --template <id>` (`templateId`). The title is optional then; what you give (title, `--prop`)
+  wins over the template. Without `--template` a row never picks up the default template, and `--template` can't be
+  combined with a body or used on `db row update`. `{{date}}` in a template means today in UTC.
+- **Daily tasks.** `vellwyn tasks --json` (`daily_tasks`) is the user's Daily tasks list: what was completed or started
+  since the last day with a journal page, and the open tasks. **Pass the user's time zone** (`--tz Asia/Jakarta`; the
+  CLI sends the machine's zone if you don't, the MCP tool uses UTC), or "today" may be the wrong day. It lists only the
+  task databases the user picked in the app; an empty answer with a `hint` means none are picked, so ask them to.
+- **Move a task with `tasks start|done|todo <rowId>`** (`set_task_stage`), never by editing the Status or checkbox cell
+  with `db row update`: this stamps Started on and Completed on as a click does. A checkbox database has only `todo` and
+  `done`. It is logged and can be undone with `activity undo`.

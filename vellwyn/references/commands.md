@@ -24,8 +24,8 @@ own server is never sent to Cloud.
 | Code | Meaning                                                                                                                                           |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Success                                                                                                                                           |
-| 1    | Other failure: network error, server error, rate limit (`RATE_LIMITED`, HTTP 429)                                                                 |
-| 2    | Usage or validation: unknown flag, missing value, bad cell value (`INVALID_CELL`), `INVALID_INPUT`, body over 512 KB, `CONTAINS_PROTECTED_BLOCKS` |
+| 1    | Other failure: network error, server error, rate limit (`RATE_LIMITED`, HTTP 429), the token's daily change limit (`BUDGET_EXCEEDED`, HTTP 429; the message holds the next allowed time) |
+| 2    | Usage or validation: unknown flag, missing value, bad cell value (`INVALID_CELL`), `INVALID_INPUT`, body over 512 KB, `CONTAINS_PROTECTED_BLOCKS`, `CONFIRM_REQUIRED`, `UNDO_CONFLICT` |
 | 3    | Not logged in (`NOT_LOGGED_IN`), token rejected, read-only token used to write, plan or account problem                                           |
 | 4    | Not found (`NOT_FOUND`)                                                                                                                           |
 
@@ -43,7 +43,13 @@ JSON: `{ "ok": true, "profile", "url", "workspaceId", "workspaceName", "tokenPre
 ### `vellwyn auth status [--profile <name>]`
 
 JSON: `{ "profile", "url", "tokenPrefix", "workspace": { "id", "name", "role", "inboxFolderId", "archiveFolderId",
-"counts" } }`. Exit 3 `NOT_LOGGED_IN` when nothing is configured.
+"counts", "budget" }, "cli": { "version", "latest", "updateAvailable", "updateCommand" } }`. Text output adds the budget
+line and a `CLI` line. Exit 3 `NOT_LOGGED_IN` when nothing is configured.
+
+The `cli` object needs no version arithmetic. `version` is the installed CLI. `latest` is the newest CLI the server
+names, or `null` when it names none (an older server). `updateAvailable` is `true` only when `latest` is newer.
+`updateCommand` is `null` without an update; otherwise `npm i -g @vellwyn/cli`, or `npx -y @vellwyn/cli@latest` when
+the CLI runs from npx's cache. Tell the user about an update; don't run the command unless they ask.
 
 ### `vellwyn auth use <profile>`
 
@@ -65,15 +71,34 @@ Prints the bundled skill (`SKILL.md`, or the named file). Needs no login. JSON: 
 Copies the skill into an agent's skills folder: `agents` (`~/.agents/skills/vellwyn/`, read by Codex, OpenCode and
 others) and `claude` (the `skills/vellwyn` folder inside `~/.claude`). Without `--agent`: `agents`, plus `claude` when `~/.claude` exists.
 `--project` uses the current folder instead of the home folder; `--dir <path>` writes to `<path>/vellwyn/` for any other
-agent. Files that already match are left alone; files that differ are not touched unless `--force` (exit 2). Needs no
-login. JSON: `{ "targets": [{ "path", "status", "message" }] }` with status `written`, `up-to-date`, `conflict` or
-`error`.
+agent. Files that already match are left alone. Needs no login. JSON: `{ "targets": [{ "path", "status", "message" }] }`
+with status `written`, `up-to-date`, `conflict` or `error`.
+
+The CLI records each copy it writes (folder, version and a hash of each file) in a small state file next to its config
+file. A differing copy is replaced without `--force` when it is recorded and none of its files was edited since (status
+`written`, message `updated from <old version>`). A differing copy that is not recorded (installed by an older CLI, or
+copied by hand) or was edited is a `conflict` (exit 2) and stays as it is until `--force`. `--force` always writes the
+bundled version, and the text output then adds `(was <version>)`.
+
+On every command except `--version`, `--help` and `skill`, the CLI first rewrites each recorded copy that is older than
+itself and unedited (never a downgrade) and says so on stderr: `Updated the Vellwyn skill to <version> in <path>`. Run
+`vellwyn skill show` to read the new version. An edited copy is left alone, with one stderr note per CLI version.
+
+### Staying current
+
+- A command that reached the server prints `A newer Vellwyn CLI is available: ...` on stderr when the server names a
+  newer CLI, at most once a day per version (never after `auth login` or `auth status`, which show it themselves).
+- `VELLWYN_SKILL_AUTO_UPDATE=0` turns the skill refresh off. `VELLWYN_NO_UPDATE_NOTICE=1` turns the update line off.
+- These lines go to stderr after the command, never to stdout. After a failed `--json` command stderr is still only the
+  JSON error object; a refresh line is kept and printed after the next command that succeeds.
 
 ## Workspace and search
 
 ### `vellwyn workspace`
 
-JSON: `{ "id", "name", "role", "inboxFolderId", "archiveFolderId", "counts": { "folders", "pages", "databases", "rows" } }`.
+JSON: `{ "id", "name", "role", "inboxFolderId", "archiveFolderId", "counts": { "folders", "pages", "databases", "rows" }, "budget": { "dailyLimit", "usedLast24h", "remaining",
+"nextAllowedAt" } | null }`. `budget` is the token's daily change limit (rolling 24 hours); `null` without one. `nextAllowedAt` is
+set only when `remaining` is 0. The text output adds `Changes in the last 24 hours: 12 of 500 (488 left)`. Read it before a big import.
 
 ### `vellwyn tree [--parent <id>] [--depth <n>] [--kind folder|page|database] [--rows] [--trashed]`
 
@@ -84,31 +109,141 @@ databases. JSON: `{ "nodes": [ { "id", "kind", "title", "parentId", "path": [nam
 ### `vellwyn search <query> [--limit <n>] [--trashed]`
 
 Full-text search over pages and database rows. JSON: `{ "indexing", "results": [ { "pageId", "title", "path",
-"snippet", "score", "trashed", "isRow", "databaseId" (rows only), "updatedAt" } ] }`.
+"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" (rows only), "updatedAt" } ] }`.
 
 ### `vellwyn capture [--url <url>] [--text <text>] [--note <note>] [--stdin]`
 
 Queues a link, text or note for the user's capture queue. At least one of `--url`, `--text`, `--note` or `--stdin`
-(text from stdin) is needed. JSON: `{ "id", "status" }`.
+(text from stdin) is needed. JSON: `{ "id", "status" }`. Every capture made with a token is logged in the activity
+list (`capture.create`, no undo) and counts against the token's daily limit. To capture the word `list`, use
+`--text list`.
+
+### `vellwyn capture list [--status queued|fetching|done|failed] [--limit <n>]`
+
+The captures the token's owner made in this workspace, newest first (up to 200). JSON: `{ "items": [{ "id", "status",
+"pageId" (once done), "error" (when failed), "url", "createdAt" }] }`. A done capture is a page in the Inbox.
 
 ## Pages
 
 ### `vellwyn page get <pageId> [--blocks] [--raw]`
 
 JSON: `{ "id", "title", "parentId", "path", "icon", "origin" (null, or { "by": "ai", "reviewed": bool }), "trashed",
-"isRow", "databaseId" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "text"
-} ] (only with `--blocks`) }`. `--raw` only changes the human-readable output. Pages only: a folder or database gives
+"mode" ("page" or "canvas"), "hint" (canvas pages, or pages holding a canvas), "isRow", "databaseId" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "parentId",
+"text", "markdown", "label", "checked" } ] (only with `--blocks`; `checked` only on to-do items, shown as `[x]` or `[ ]`) }`. `blocks` lists every block, nested ones included and also
+dividers, empty paragraphs and database, daily tasks and canvas frame blocks. `parentId` is the enclosing toggle,
+callout or list item (else null); `markdown` is that block with its children; `label` is set for a database (its
+title), daily tasks and canvas frame blocks. `--raw` only changes the human-readable output. Pages only: a folder or database gives
 exit 4.
 
-### `vellwyn page create --title <t> [--parent <id>|--inbox] [--kind page|folder] [--body <md>|--file <path>|--stdin] [--as-user]`
+### `vellwyn page create --title <t> [--parent <id>|--inbox] [--kind page|folder] [--canvas] [--body <md>|--file <path>|--stdin] [--as-user]`
 
-Creates a page (default) or folder. `--inbox` uses the Inbox folder (the top level if the workspace has none). `--parent`
+With `--canvas` the page opens as a canvas (whiteboard) and the body becomes its page note; pages only, not with `--template`. Also `vellwyn page create --template <id> [--title <t>]` for a page template (see `vellwyn templates`; no body with it, the title defaults to the template's name). Creates a page (default) or folder. `--inbox` uses the Inbox folder (the top level if the workspace has none). `--parent`
 must be a folder or page. Folders ignore the body. Without `--as-user` the page is marked as written by AI.
-JSON: `{ "id", "kind", "title", "parentId", "path" }`.
+JSON: `{ "id", "kind", "title", "parentId", "path" }` and `"mode": "canvas"` for a canvas page.
+
+### `vellwyn canvas get <pageId> [--frame <id>] [--full] [--query <text>]`
+
+Reads a page's canvas (MCP `read_canvas`: `pageId`, `frameId`, `detail`, `query`). Works on a trashed page. JSON: `{ "pageId", "title",
+"mode", "trashed", "outline", "detail" ("summary" or "full"), "total", "counts", "pageNote", "frame", "elements", "edges",
+"frames", "regions", "matches", "truncated", "hint" }`. `elements` are in reading order: `{ "id", "type", "text", "frame",
+"size", "shape", "color", "madeBy" ("agent" or "person"), "box" {x,y,w,h}, "from" and "to" (connectors), "drawing" (pen
+strokes), "alt" (images), "neighbours" {left,right,above,below} }`; `neighbours` names the nearest element on each side
+(`above` is the one above it). `edges` are `{ "id", "from", "to", "label" }`. Up to 150 elements read in full; above that
+the default is a summary: `frames` (title, counts, first texts) and `regions` (an 8 by 8
+grid for what is outside frames). `--frame` reads one frame in full, `--query` finds elements whose text holds every word
+(up to 100; `matches` counts them), both with neighbours. `--full` reads a whole board up to 5,000 elements; beyond that only
+`--frame` works. A frame ID that doesn't exist exits 4; an ID that is not a frame, or a bad `detail`, exits 2.
+
+### `vellwyn canvas diagram <pageId> (--file <flow.mmd> | --stdin) [--place-json <json>]`
+
+Draws Mermaid text on a canvas as shapes, connectors and frames, laid out for you, in one undo step (MCP `add_diagram`:
+`pageId`, `mermaid`, `place`). Supported: flowcharts (`graph` or `flowchart`, any direction, shapes, edge labels, dotted
+and thick links, `style` and `classDef` colors, subgraphs as titled frames) and state diagrams (`stateDiagram` or
+`stateDiagram-v2`, `[*]`, composite states). Other types (sequence, class, ER, gantt, pie) fail with
+`UNSUPPORTED_DIAGRAM`; a syntax error fails with `INVALID_INPUT` and the line; at most 300 nodes. `--place-json` takes the
+place words of `canvas edit`. The answer has `created`, `frameIds`, `nodeIds` (Mermaid node id to element id, to connect
+or restyle them with `canvas edit`), `summary` and `activityId`; `activity undo` removes the whole diagram.
+
+### `vellwyn canvas edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
+
+Changes a canvas in place (MCP `edit_canvas`: `pageId`, `ops`, `confirm`, `switchToCanvas`, `embedInPage`). Read it first
+with `canvas get`. The file holds the bare op list, or `{ "ops": [...], "switchToCanvas": true, "embedInPage": { "frame":
+"<ref or id>", "after": "<blockId>|start|end", "caption": "..." } }`. At most 200 ops, all or nothing, one undo step.
+Example:
+
+```json
+{ "ops": [
+  { "op": "add", "type": "frame", "text": "Plan", "ref": "plan" },
+  { "op": "add", "type": "note", "text": "**Ship** it", "ref": "a", "place": { "in": "plan" }, "color": "yellow" },
+  { "op": "add", "type": "note", "text": "Test", "ref": "b", "place": { "rightOf": "a" } },
+  { "op": "connect", "from": "a", "to": "b", "label": "then", "endArrow": "arrow" }
+] }
+```
+
+Ops: `add` (`type` note, text, shape or frame; `text` is Markdown for a note and the title for a frame), `connect`
+(`from`, `to`, optional `fromSide`/`toSide`, `label`), `setText`, `style`, `move`, `resize`, `duplicate`, `delete`,
+`arrange` (`ids` or `frameId`, `layout` grid, row, column, tree or flow; tree and flow lay shapes out in layers along their connectors, with `direction` TB, BT, LR or RL). `ref` names a new element for later ops of the same call.
+`id`, `from`, `to` and place words take an element id or a ref. `place` is one of `{ "in": frame }`, `{ "rightOf" |
+"leftOf" | "above" | "below": id, "gap": n }`, `{ "newFrame": "Title" }`, `{ "at": { "x", "y" } }`. Style words by type: note and
+frame `color`; text `color`, `size` (s, m, l, xl), `align`, `bold`; shape `color`, `fill`, `shape`, `size`, `strokeStyle`,
+`strokeWidth` (1, 2, 4); connector `color`, `size`, `strokeStyle`, `strokeWidth`, `mode` (straight, elbow, curve),
+`startArrow`, `endArrow`. A word the type does not have gives `INVALID_INPUT` that lists the valid ones. Errors name the
+failing op as `ops[n]` and nothing is changed. `setText` on the page note (`page`) is refused; on a note holding a database,
+daily tasks or canvas frame it needs `--confirm`. `delete` needs `--confirm` when more than 5 elements go, when a person made
+one, or when it is too big to undo (`CONFIRM_REQUIRED`, exit 2): ask the user first. `switchToCanvas` also opens the page as a
+canvas; `embedInPage` also shows a frame in the page body (the answer has `frameBlockId`). JSON: `{ "pageId", "refs",
+"created", "changed", "deleted", "frameBlockId", "summary", "activityId" }`; `activity undo <activityId>` reverses the call.
 
 ### `vellwyn page append <pageId> (--body <md> | --file <path> | --stdin)`
 
 Adds the Markdown blocks at the end of the page. JSON: `{ "pageId", "appendedBlockIds": [ids] }`.
+
+### `vellwyn page attach <pageId> <path> [--after <blockId> | --canvas [--place-json <json>]]`
+
+Uploads a file (at most 50 MB, streamed) and puts it on the page after that block, or at the end. The server looks at the
+file's real bytes, not its name: a PNG, JPEG, GIF, WebP or similar image becomes an image block, anything else a file
+attachment block. JSON: `{ "blockId", "hash", "mime", "size", "kind": "image" | "attachment" }`; an attachment's `mime`
+comes from the file name (`notes.txt` is `text/plain`) and only sets its icon. A missing, empty or
+over-50 MB file is refused before sending (exit 2); an unknown `--after` block gives `NOT_FOUND` (exit 4). When the
+workspace's storage is full the answer is `QUOTA_EXCEEDED` (HTTP 507, exit 3): tell the user, don't retry. Undo with
+`activity undo` removes the block (the file stays until the app's file cleanup). The MCP tool `attach_file` takes
+`pageId`, `filename`, `base64` (at most 5 MB decoded) and optional `after`, `canvas` and `place`.
+
+With `--canvas` an image goes on the page's canvas instead (at most 800 wide, JSON `{ "elementId", "hash", "mime", "size",
+"kind", "canvas": true }`); `--place-json '{"rightOf":"<id>"}'` takes the place words of `canvas edit`, default the next free
+spot. Images only, otherwise `INVALID_INPUT`; not together with `--after`. Undo with `activity undo` removes the image.
+
+### `vellwyn page edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
+
+Changes single blocks in place, all or nothing, up to 100 ops. The file (or stdin) holds a JSON array of ops, or an
+object `{ "ops": [...] }`. Ops, run in order:
+
+- `{ "insert": "<markdown>", "after": "<blockId>" | "start" | "end" }` adds the parsed blocks as siblings after that
+  block (inside a toggle, callout or list item when the block is nested there).
+- `{ "replace": "<blockId>", "markdown": "..." }` replaces one block and its children with the parsed blocks.
+- `{ "delete": "<blockId>" }` removes one block and its children (a page always keeps one block).
+- `{ "check": "<blockId>", "checked": true }` ticks or unticks a to-do.
+- `{ "setText": "<blockId>", "markdown": "..." }` replaces the block's inline text (one paragraph of Markdown), keeping
+  its type, children, colors and alignment.
+- `{ "frameBlock": { "frameId": "<id>", "pageId": "<page>", "caption": "..." }, "after": "<blockId>" | "start" | "end" }`
+  shows a canvas frame in the page as a block (`pageId` is the page whose canvas holds the frame, default this page; no
+  confirm needed). A missing page or frame gives `NOT_FOUND`, an element that is not a frame `INVALID_INPUT`.
+
+Block IDs come from `page get --blocks`. An unknown ID gives `NOT_FOUND` (exit 4) and nothing is changed; an op on a
+block an earlier op removed, `check` on a block that is not a to-do, or `setText` on a block without text gives
+`INVALID_INPUT` (exit 2). Replacing or deleting a database, daily tasks or canvas frame block, or replacing a table with
+merged cells, colors or column widths, gives `CONFIRM_REQUIRED` (exit 2, the message says what would be lost): ask the
+user, then repeat with `--confirm`. Table cells have no IDs, so edit a table by replacing the table block with a
+Markdown table. JSON: `{ "pageId", "applied", "newBlockIds": [[ids] per op] }`.
+
+### `vellwyn page check <pageId> <blockId> [--off]`
+
+Ticks a to-do (`--off` unticks it). Same as one `check` op. Same JSON as `page edit`.
+
+### `vellwyn page insert <pageId> --after <blockId|start|end> (--file <x.md> | --stdin)`
+
+Inserts the Markdown after that block, at the top (`start`) or at the end. Same as one `insert` op. Same JSON as
+`page edit`.
 
 ### `vellwyn page update <pageId> [--title <t>] [--parent <id>|root] [--body <md>|--file <path>|--stdin] [--reviewed] [--force]`
 
@@ -121,6 +256,13 @@ edited. JSON: `{ "id", "title", "parentId", "path" }`.
 
 Moves a page, folder or database to the Trash (restorable in the app). JSON: `{ "ok": true, "pageId" }`.
 
+### `vellwyn page backlinks <pageId>`
+
+The pages that link to this page (mentions, page links, canvas frames, URLs), not counting pages in the Trash. JSON:
+`{ "indexing", "backlinks": [{ "sourceId", "title", "path", "kind", "blockId", "context" }] }`. `kind` is `mention`,
+`pageLink`, `canvasFrame`, `url`, `database` or `date`; `context` is the line around the link. `indexing: true` means
+the workspace's links are still being collected, so the list may be partial: ask again shortly.
+
 ## Databases
 
 ### `vellwyn db list`
@@ -129,26 +271,224 @@ JSON: `{ "databases": [ { "id", "title", "path", "propertyCount", "rowCount", "u
 
 ### `vellwyn db get <dbId> [--limit <n>] [--offset <n>] [--view <viewId>] [--search <text>]`
 
-JSON: `{ "id", "title", "path", "properties": [ { "id", "name", "type", "options": [ { "id", "name", "group" } ] (select,
+JSON: `{ "id", "title", "path", "properties": [ { "id", "name", "type", "options": [ { "id", "name", "color", "group" } ] (select,
 multi-select and status only) } ], "views": [ { "id", "name", "type" } ], "totalRows", "offset", "limit", "rows": [ {
 "id", "title", "icon", "cells": { "<property name>": value }, "createdAt", "updatedAt" } ] }`. `--limit` 1 to 200
-(default 100). Cells hold option names, not IDs; an empty cell is left out and a checkbox is always present.
+(default 100). Text output shows each option's color, e.g. `Done (green)`. Cells hold option names, not IDs; an empty cell is left out and a checkbox is always present. Person cells hold user IDs
+and the answer adds `"people": { "<userId>": { "name", "email" } }`; a date cell reads back as `{ "start", "end" }` (`end` only for a range), a time of day in UTC such as `2026-12-08T07:30:00.000Z`.
 
-### `vellwyn db row add <dbId> --title <t> [--prop "Key=Value" ...] [--body <md>|--file <path>|--stdin]`
+### `vellwyn db create --title <t> [--parent <id>|--inbox] [--kanban] [--prop-def "Name:type[:opt1,opt2]" ...]`
 
-Repeat `--prop` for each cell. See the value table in SKILL.md. JSON: `{ "rowId", "databaseId", "title", "cells" }`. The row
-is marked as written by AI.
+Creates a database: a table, or a board with `--kanban`. `--inbox` or `--parent <id>` (a folder or page, never a
+database) place it. Repeat `--prop-def` to add properties in order: `--prop-def "Priority:select:High,Medium,Low"`,
+`--prop-def "Due:date"`. A name that holds `:` can't be given this way; use the MCP tool. The title property is called
+"Name". A table's default Tags property is replaced by the properties you give; a board keeps its Status unless you give
+a status or select, which it then groups by. JSON: `{ "id", "kind", "title", "parentId", "path", "properties": [ { "id",
+"name", "type", "options" } ], "views", "createdOptions" }`. The database is marked as written by AI (`--as-user` or
+`--reviewed` clears that, only on the user's say-so).
 
-### `vellwyn db row update <dbId> <rowId> [--title <t>] [--prop "Key=Value" ...]`
+Property types: `text`, `number`, `select`, `multi_select`, `status`, `date`, `checkbox`, `person`, `url`,
+`created_time`, `created_by`, `edited_time`, `edited_by`, `started_time`, `completed_time`. Select, multi-select and status
+take options (a status option may have a group: `todo`, `in_progress` or `done`). Option colors: `default`, `gray`,
+`brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`. Number formats: `plain`, `commas`, `percent`,
+`currency` (with `--currency <code>`, such as `EUR`). A database holds at most 100 properties, and a property at most 200
+options.
+
+### `vellwyn db prop add <dbId> --name <n> --type <t> [--option <name> ...] [--number-format <f>] [--currency <code>] [--after <prop>]`
+
+Adds a property. `--after` is a property name or ID (default: the end). JSON: `{ "databaseId", "propertyId",
+"converted", "cleared", "createdOptions", "properties" }` (the database's properties after the change).
+
+### `vellwyn db prop update <dbId> <prop> [--name <n>] [--type <t>] [--number-format <f>] [--currency <code>] [--add-option <name> ...] [--rename-option "old=new" ...] [--recolor-option "name=color" ...] [--option-group "name=group" ...] [--remove-option <name> ...] [--confirm]`
+
+`<prop>` is a property name or ID. Changes only what you pass. Option names always mean the options as they were before
+the call; one option can't be removed and renamed in the same call. `--option-group` is for status options only. The
+title property can't be changed or deleted. A change that would clear values (a type change that can't convert them, or
+any `--remove-option`) is refused with `CONFIRM_REQUIRED` (HTTP 409, exit 2) and the number of cells; repeat with
+`--confirm` after asking the user, unless they told you to act without asking. Same JSON as `db prop add`; `converted`
+and `cleared` count the values changed.
+
+### `vellwyn db prop delete <dbId> <prop> --confirm`
+
+Deletes a property and its values. Without `--confirm` it is refused with `CONFIRM_REQUIRED` and the number of filled
+cells. It can't be undone from Trash. Same JSON as `db prop add`.
+
+### `vellwyn db row add <dbId> --title <t> [--prop "Key=Value" ...] [--create-options] [--body <md>|--file <path>|--stdin]`
+
+Repeat `--prop` for each cell. See the value table in SKILL.md. `--create-options` creates select, multi-select and status
+options that don't exist yet instead of rejecting them (only when the user asked for that value). JSON: `{ "rowId",
+"databaseId", "title", "cells", "createdOptions": [ { "property", "propertyId", "option": { "id", "name", "color",
+"group" } } ] }`; tell the user about each created option. The row is marked as written by AI.
+
+Also `vellwyn db row add <dbId> --template <id> [--title <t>]` for a row template (see `vellwyn templates --db <dbId>`): the
+template's title, icon, cover, cells and body are used, and your `--title` and `--prop` win. No body with a template.
+
+### `vellwyn db row update <dbId> <rowId> [--title <t>] [--prop "Key=Value" ...] [--create-options]`
 
 At least one of `--title` or `--prop` is needed. Only the cells you pass change; `--prop "Key="` clears one. To change
-a row's body use `page update <rowId>`. JSON: `{ "rowId", "databaseId", "title", "cells" }`.
+a row's body use `page update <rowId>`. JSON: `{ "rowId", "databaseId", "title", "cells", "createdOptions" }`.
+
+### `vellwyn db row import <dbId> (--file rows.json | --csv rows.csv)`
+
+Adds and updates many rows. `--file` is a JSON list (or `{ "rows": [...] }`) of `{ "rowId"?, "title"?, "cells"?,
+"templateId"? }`: no `rowId` adds a row (it needs a title), a `rowId` updates that row. Cells take property and option
+names; options are never created. `templateId` is for the single-row command, not for imports.
+
+`--csv` rules (RFC 4180: quoted fields, `""` for a quote, commas and line breaks inside quotes):
+
+- The first row names the properties. A `title` column (any case), or one named like the database's title property, is
+  the row title; one is required.
+- An empty cell is left out, so it changes nothing. Text goes as written and the server parses it as it parses `--prop`
+  values (numbers, dates `YYYY-MM-DD`, `true`/`false`, option names).
+- A multi-select cell is split on `;` (`"design; urgent"`).
+- Every row is added; use `--file` with `rowId` to update.
+
+More than 100 rows go in batches of 100, each all-or-nothing and one Undo each. It stops at the first failed batch and
+the error says how many rows were written. Prints the totals; JSON: `{ "databaseId", "created", "updated", "rows", "batches" }`.
+
+### `vellwyn db row trash <dbId> <rowId>`
+
+Moves a row to the Trash (restorable in the app). JSON: `{ "rowId", "databaseId", "trashed": true }`.
+
+### `vellwyn db view add <dbId> --name <n> [--type table|kanban] [--file <config.json>|--stdin]`
+
+Adds a view. The config is a JSON object; `--name` and `--type` override it:
+
+```json
+{
+  "filter": { "op": "and", "conditions": [{ "property": "Status", "operator": "is_any_of", "value": ["Todo", "Doing"] }] },
+  "sorts": [{ "property": "Due", "dir": "asc" }],
+  "groupBy": { "property": "Status", "hideEmpty": true },
+  "columns": [{ "property": "Owner", "visible": false }, { "property": "Due", "width": 140 }]
+}
+```
+
+`op` is `and` (default) or `or`, at most 20 conditions (one bare condition, `{ "property", "operator", "value" }`, is also accepted as the `filter`; reads return the full form), 5 sorts. Properties are matched by name (any case), option
+names in `value` become options (an unknown one is refused, never created), `me` is allowed for person values. `columns`
+lists the ones you name in that order; the rest stay. A `kanban` view needs `groupBy` on a select, status, checkbox or
+person property (the first suitable one by default).
+
+Operators by property type (`value` as shown; `is_empty` and `is_not_empty` take none):
+
+| Property type | Operators |
+| --- | --- |
+| title, text, url | `is`, `is_not`, `contains`, `not_contains`, `starts_with`, `ends_with`, `is_empty`, `is_not_empty` |
+| number | `eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `is_empty`, `is_not_empty` |
+| select | `is`, `is_not` (an option name), `is_any_of` (a list of names), `is_empty`, `is_not_empty` |
+| status | the select ones plus `in_group` (`todo`, `in_progress`, `done`) |
+| multi_select | `contains`, `not_contains` (an option name), `is_empty`, `is_not_empty` |
+| person, created by, edited by | `contains`, `not_contains` (a user ID or `me`), `is_empty`, `is_not_empty` |
+| checkbox | `checked`, `not_checked` |
+| date, created time, edited time | `is`, `before`, `after`, `on_or_before`, `on_or_after` (`YYYY-MM-DD`), `within` (`past_week`, `past_month`, `next_week`, `next_month`, `today`), `is_empty`, `is_not_empty` |
+
+A wrong operator is refused with the valid ones for that type. JSON: `{ "databaseId", "view": { "id", "name", "type", "filter", "sorts", "groupBy", "columns" } }`.
+
+### `vellwyn db view update <dbId> <viewId> [--name <n>] [--type table|kanban] [--file <config.json>|--stdin]`
+
+Each part you give replaces that part of the view; the rest stays. `"filter": null` and `"groupBy": null` clear them,
+`"sorts": []` clears the sorts. Same JSON as `db view add`. View IDs are in `db get`.
+
+### `vellwyn db view delete <dbId> <viewId>`
+
+No confirmation: `activity undo` puts the view back. The last view of a database can't be deleted (exit 2). JSON:
+`{ "databaseId", "viewId", "deleted": true }`.
+
+## Templates and daily tasks
+
+### `vellwyn templates [--db <dbId>]`
+
+Without `--db`, the workspace's page templates; with it, that database's row templates. JSON: `{ "templates": [ { "id",
+"name", "icon" } ] }`, and with `--db` also `"databaseId"` and `"isDefault"` on each. Exit 4 for an unknown database.
+
+### `vellwyn tasks [--day <YYYY-MM-DD>] [--tz <zone>]`
+
+The user's Daily tasks list. `--tz` is an IANA zone (default: the machine's); `--day` defaults to today in that zone. JSON:
+`{ "day", "timeZone", "since", "yesterday": { "completed": [task], "started": [task] }, "today": [ { "databaseId",
+"name", "tasks": [task], "hidden" } ] or null, "thisDay": same shape or null (for a day other than today), "skipped": [ {
+"databaseId", "reason" } ], "hint" (only when no task databases are picked) }`, where a task is `{ "rowId",
+"databaseId", "title", "stage" (todo, in_progress or done), "option" }`. A bad zone or day gives exit 2.
+
+### `vellwyn tasks start <rowId>`
+
+### `vellwyn tasks done <rowId>`
+
+### `vellwyn tasks todo <rowId>`
+
+Moves a task row to in progress, done or to do through its database's status or checkbox property, stamping Started on and
+Completed on. A checkbox database refuses `start` (exit 2), as does a database with no status or checkbox property.
+JSON: `{ "rowId", "databaseId", "title", "stage", "cells" }`. Logged as `row.stage`; undo it with `activity undo`.
+
+## Changes
+
+### `vellwyn changes [--since <time>] [--cursor <c>] [--limit <n>]`
+
+What changed in the workspace, oldest first, from server time: created, edited, moved, trashed or restored. Start each
+run with it and keep the returned `cursor`: pass it back as `--cursor` to get only newer entries (`hasMore: true` means
+ask again). Without `--cursor` and `--since` it covers the last 24 hours; the answer's `since` is the time it used.
+`--since` takes an ISO time or a relative one (`30m`, `2h`, `1d`, `7d`); use `--since 1970-01-01T00:00:00Z` for everything
+(each item once as created, at its last-edited time). A database row's cell edits show as the database being edited.
+JSON: `{ "changes": [{ "id", "kind", "title", "path", "change", "at", "origin" }], "cursor", "hasMore", "since" }`; `origin` is
+`{ "by", "reviewed" }` or `null`. A bad `--since` or cursor is `INVALID_INPUT`.
+
+## Trash and review
+
+### `vellwyn trash list [--limit <n>] [--cursor <c>]`
+
+What is in the Trash, newest first (items that went with a trashed folder or database are not listed on their own).
+JSON: `{ "items": [{ "id", "kind", "title", "trashedAt", "path" }], "nextCursor" }`.
+
+### `vellwyn trash restore <id>`
+
+Takes a page, folder, database or row out of the Trash. Pages and folders come back at the top level when their parent
+is gone. A row whose database is still in the Trash is refused with `INVALID_INPUT` ("Restore the database first");
+so is an item that is not in the Trash. It is logged and can be undone (`activity undo`). JSON: `{ "id", "restored":
+true }`.
+
+### `vellwyn review list [--by ai|capture] [--limit <n>] [--cursor <c>]`
+
+Items made by AI or by a capture that nobody has marked as reviewed, newest first. JSON: `{ "items": [{ "id", "kind",
+"title", "by", "path", "createdAt" }], "nextCursor" }`.
+
+### `vellwyn review done <id>...`
+
+Marks 1 to 100 items as reviewed, only when the user asks. An unknown id is `NOT_FOUND` naming it, and nothing is
+written. Items you did not make through a capture or AI (no mark to set) are skipped. One logged change, can be undone.
+JSON: `{ "marked": <n>, "ids": [...] }`.
+
+## Activity and Undo
+
+### `vellwyn activity [--limit <n>] [--token-id <id>] [--cursor <c>]`
+
+Lists the changes made through API tokens and Vellwyn AI, newest first (kept 30 days). A member sees their own entries,
+owners and admins see everyone's. `--token-id` keeps one token's entries; `--cursor` takes the `nextCursor` of the
+previous page. JSON: `{ "items": [{ "id", "source", "tokenId", "tokenName", "action", "targetId", "targetTitle",
+"summary", "writeCount", "undoable", "undoneAt", "createdAt", "userId" }], "nextCursor" }`. `undoable` is false for a
+change that has no undo or was already undone.
+
+### `vellwyn activity undo (<id> [<id>...] | --since <time>) [--force]`
+
+Several ids, or `--since` (ISO or relative: `30m`, `2h`, `1d`, `7d`; not with ids), undo in one call, newest first (up to
+50), and stop at the first failure. The answer is `{ "undone": [ids], "failed": { "id", "code", "message", "nextAllowedAt"? } | null,
+"notRun": [ids], "remaining" }`; run again for `remaining`. Exit 0 when `failed` is null, 2 for `UNDO_CONFLICT` (stop and
+ask the user; `--force` applies to the whole batch), the error's own code otherwise. Already undone ids count as undone.
+`--json` prints the answer as it is. One id works as below.
+
+Reverses one change from the list. Refused with `UNDO_CONFLICT` (exit 2) when the item changed since; `--force` undoes
+anyway and overwrites those edits, so ask the user first. An undo is itself a change: it counts against the daily limit
+(`BUDGET_EXCEEDED`, exit 1) and can't be undone again. `INVALID_INPUT` when it was already undone or can't be undone.
+JSON: `{ "id", "undone": true }`.
 
 ## MCP (stdio)
 
 ### `vellwyn mcp [--profile <name>]`
 
-Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 11 tools:
-`workspace_info`, `list_tree`, `search_notes`, `read_page`, `create_page`, `append_page`, `update_page`, `trash_page`,
-`list_databases`, `query_database`, `upsert_database_row`. Vellwyn servers also expose the same tools over HTTP at
-`/api/v1/mcp` with the same API token as a Bearer token.
+Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 34 tools (these, plus `list_templates`, `daily_tasks` and `set_task_stage`):
+`workspace_info`, `list_tree`, `search_notes`, `read_page`, `create_page`, `append_page`, `edit_blocks` (`pageId`, `ops`, `confirm`), `update_page`, `trash_page`,
+`list_databases`, `query_database`, `upsert_database_row`, `upsert_database_rows` (`databaseId`, `rows`), `add_view`, `update_view`, `delete_view`, `create_database`, `add_database_property`,
+`update_database_property`, `delete_database_property`, `trash_database_row`, `list_activity` (`limit`, `cursor`,
+`tokenId`), `undo_activity` (one of `id`, `ids`, `since`; `force`), `list_trash` (`limit`, `cursor`), `restore` (`nodeId`), `list_unreviewed` (`by`, `limit`,
+`cursor`), `mark_reviewed` (`ids`), `capture` (`url`, `text`, `note`), `list_captures` (`status`, `limit`), `list_changes` (`since`, `cursor`, `limit`), `get_backlinks` (`pageId`). Vellwyn servers also expose the same tools over HTTP at
+`/api/v1/mcp` with the same API token as a Bearer token. The tools take the flags as camelCase inputs: `createOptions` on
+`upsert_database_row`; `confirm`, `addOptions`, `updateOptions` (`name`, `newName`, `color`, `group`) and `removeOptions`
+on `update_database_property`; `confirm` on `delete_database_property`; `properties` (`name`, `type`, `options`) on
+`create_database`. Write calls count against the same per-minute limits as the CLI (`RATE_LIMITED`).
