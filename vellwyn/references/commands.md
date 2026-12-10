@@ -109,7 +109,7 @@ databases. JSON: `{ "nodes": [ { "id", "kind", "title", "parentId", "path": [nam
 ### `vellwyn search <query> [--limit <n>] [--trashed]`
 
 Full-text search over pages and database rows. JSON: `{ "indexing", "results": [ { "pageId", "title", "path",
-"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" (rows only), "updatedAt" } ] }`.
+"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" and "key" (rows only), "updatedAt" } ] }`. A query shaped like a key (`VW-12`) lists that row first.
 
 ### `vellwyn capture [--url <url>] [--text <text>] [--note <note>] [--stdin]`
 
@@ -128,7 +128,7 @@ The captures the token's owner made in this workspace, newest first (up to 200).
 ### `vellwyn page get <pageId> [--blocks] [--raw]`
 
 JSON: `{ "id", "title", "parentId", "path", "icon", "origin" (null, or { "by": "ai", "reviewed": bool }), "trashed",
-"mode" ("page" or "canvas"), "hint" (canvas pages, or pages holding a canvas), "isRow", "databaseId" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "parentId",
+"mode" ("page" or "canvas"), "hint" (canvas pages, or pages holding a canvas), "isRow", "databaseId", "key" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "parentId",
 "text", "markdown", "label", "checked" } ] (only with `--blocks`; `checked` only on to-do items, shown as `[x]` or `[ ]`) }`. `blocks` lists every block, nested ones included and also
 dividers, empty paragraphs and database, daily tasks and canvas frame blocks. `parentId` is the enclosing toggle,
 callout or list item (else null); `markdown` is that block with its children; `label` is set for a database (its
@@ -228,6 +228,10 @@ object `{ "ops": [...] }`. Ops, run in order:
 - `{ "frameBlock": { "frameId": "<id>", "pageId": "<page>", "caption": "..." }, "after": "<blockId>" | "start" | "end" }`
   shows a canvas frame in the page as a block (`pageId` is the page whose canvas holds the frame, default this page; no
   confirm needed). A missing page or frame gives `NOT_FOUND`, an element that is not a frame `INVALID_INPUT`.
+- `{ "databaseBlock": { "databaseId": "<id>" }, "after": "<blockId>" | "start" | "end" }` shows an existing database
+  (a table or board) in the page; its rows and views are shared with every other place it is shown. Get the ID from
+  `db list` or `search`. No confirm needed. A missing or trashed database gives `NOT_FOUND`, a page or folder ID
+  `INVALID_INPUT`.
 
 Block IDs come from `page get --blocks`. An unknown ID gives `NOT_FOUND` (exit 4) and nothing is changed; an op on a
 block an earlier op removed, `check` on a block that is not a to-do, or `setText` on a block without text gives
@@ -271,9 +275,9 @@ JSON: `{ "databases": [ { "id", "title", "path", "propertyCount", "rowCount", "u
 
 ### `vellwyn db get <dbId> [--limit <n>] [--offset <n>] [--view <viewId>] [--search <text>]`
 
-JSON: `{ "id", "title", "path", "properties": [ { "id", "name", "type", "options": [ { "id", "name", "color", "group" } ] (select,
+JSON: `{ "id", "title", "path", "properties": [ { "id", "name", "type", "prefix" (unique_id only), "options": [ { "id", "name", "color", "group" } ] (select,
 multi-select and status only) } ], "views": [ { "id", "name", "type" } ], "totalRows", "offset", "limit", "rows": [ {
-"id", "title", "icon", "cells": { "<property name>": value }, "createdAt", "updatedAt" } ] }`. `--limit` 1 to 200
+"id", "key" (`null` without a Unique ID), "title", "icon", "cells": { "<property name>": value }, "createdAt", "updatedAt" } ] }`. `--limit` 1 to 200
 (default 100). Text output shows each option's color, e.g. `Done (green)`. Cells hold option names, not IDs; an empty cell is left out and a checkbox is always present. Person cells hold user IDs
 and the answer adds `"people": { "<userId>": { "name", "email" } }`; a date cell reads back as `{ "start", "end" }` (`end` only for a range), a time of day in UTC such as `2026-12-08T07:30:00.000Z`.
 
@@ -288,25 +292,32 @@ a status or select, which it then groups by. JSON: `{ "id", "kind", "title", "pa
 `--reviewed` clears that, only on the user's say-so).
 
 Property types: `text`, `number`, `select`, `multi_select`, `status`, `date`, `checkbox`, `person`, `url`,
-`created_time`, `created_by`, `edited_time`, `edited_by`, `started_time`, `completed_time`. Select, multi-select and status
+`created_time`, `created_by`, `edited_time`, `edited_by`, `started_time`, `completed_time`, `unique_id` (one per database; its prefix is the third part of `--prop-def`: `"ID:unique_id:VW"`). Select, multi-select and status
 take options (a status option may have a group: `todo`, `in_progress` or `done`). Option colors: `default`, `gray`,
 `brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`. Number formats: `plain`, `commas`, `percent`,
 `currency` (with `--currency <code>`, such as `EUR`). A database holds at most 100 properties, and a property at most 200
 options.
 
-### `vellwyn db prop add <dbId> --name <n> --type <t> [--option <name> ...] [--number-format <f>] [--currency <code>] [--after <prop>]`
+### `vellwyn db prop add <dbId> --name <n> --type <t> [--option <name> ...] [--number-format <f>] [--currency <code>] [--prefix <p>] [--after <prop>]`
 
-Adds a property. `--after` is a property name or ID (default: the end). JSON: `{ "databaseId", "propertyId",
+Adds a property. `--prefix` is for Unique ID (letters and digits; the rows are numbered at once). `--after` is a property name or ID (default: the end). JSON: `{ "databaseId", "propertyId",
 "converted", "cleared", "createdOptions", "properties" }` (the database's properties after the change).
 
-### `vellwyn db prop update <dbId> <prop> [--name <n>] [--type <t>] [--number-format <f>] [--currency <code>] [--add-option <name> ...] [--rename-option "old=new" ...] [--recolor-option "name=color" ...] [--option-group "name=group" ...] [--remove-option <name> ...] [--confirm]`
+### `vellwyn db prop update <dbId> <prop> [--name <n>] [--type <t>] [--number-format <f>] [--currency <code>] [--prefix <p>] [--add-option <name> ...] [--rename-option "old=new" ...] [--recolor-option "name=color" ...] [--option-group "name=group" ...] [--remove-option <name> ...] [--move-option "name=before:other" ...] [--confirm]`
 
-`<prop>` is a property name or ID. Changes only what you pass. Option names always mean the options as they were before
+`<prop>` is a property name or ID. Changes only what you pass; `--prefix` renames a Unique ID prefix. Option names always mean the options as they were before
 the call; one option can't be removed and renamed in the same call. `--option-group` is for status options only. The
 title property can't be changed or deleted. A change that would clear values (a type change that can't convert them, or
 any `--remove-option`) is refused with `CONFIRM_REQUIRED` (HTTP 409, exit 2) and the number of cells; repeat with
 `--confirm` after asking the user, unless they told you to act without asking. Same JSON as `db prop add`; `converted`
 and `cleared` count the values changed.
+
+`--move-option "Name=before:Other"` (or `after:Other`, `first`, `last`; repeat it, moves run in the order given) puts an
+option in place. Moves run after the adds, renames and removals, so a new option can be added and placed in one call
+(`--add-option Review --move-option "Review=before:Done"`). Unknown names are refused with `INVALID_INPUT` and the list of
+options. The order is the one shown in the property's options and on a board; status options keep their group
+(`todo`, `in_progress`, `done`) whatever the order. MCP: `moveOptions` `[{ name, before? | after? | position? }]`,
+`position` is `first` or `last`.
 
 ### `vellwyn db prop delete <dbId> <prop> --confirm`
 
@@ -316,7 +327,7 @@ cells. It can't be undone from Trash. Same JSON as `db prop add`.
 ### `vellwyn db row add <dbId> --title <t> [--prop "Key=Value" ...] [--create-options] [--body <md>|--file <path>|--stdin]`
 
 Repeat `--prop` for each cell. See the value table in SKILL.md. `--create-options` creates select, multi-select and status
-options that don't exist yet instead of rejecting them (only when the user asked for that value). JSON: `{ "rowId",
+options that don't exist yet instead of rejecting them (only when the user asked for that value). JSON: `{ "rowId", "key",
 "databaseId", "title", "cells", "createdOptions": [ { "property", "propertyId", "option": { "id", "name", "color",
 "group" } } ] }`; tell the user about each created option. The row is marked as written by AI.
 
@@ -326,7 +337,7 @@ template's title, icon, cover, cells and body are used, and your `--title` and `
 ### `vellwyn db row update <dbId> <rowId> [--title <t>] [--prop "Key=Value" ...] [--create-options]`
 
 At least one of `--title` or `--prop` is needed. Only the cells you pass change; `--prop "Key="` clears one. To change
-a row's body use `page update <rowId>`. JSON: `{ "rowId", "databaseId", "title", "cells", "createdOptions" }`.
+a row's body use `page update <rowId>`. JSON: `{ "rowId", "key", "databaseId", "title", "cells", "createdOptions" }`. `<rowId>` may be a key (`VW-12`) or a bare number.
 
 ### `vellwyn db row import <dbId> (--file rows.json | --csv rows.csv)`
 
@@ -358,7 +369,7 @@ Adds a view. The config is a JSON object; `--name` and `--type` override it:
 {
   "filter": { "op": "and", "conditions": [{ "property": "Status", "operator": "is_any_of", "value": ["Todo", "Doing"] }] },
   "sorts": [{ "property": "Due", "dir": "asc" }],
-  "groupBy": { "property": "Status", "hideEmpty": true },
+  "groupBy": { "property": "Status", "hideEmpty": true, "order": ["Todo", "Doing", "Done"] },
   "columns": [{ "property": "Owner", "visible": false }, { "property": "Due", "width": 140 }]
 }
 ```
@@ -366,7 +377,10 @@ Adds a view. The config is a JSON object; `--name` and `--type` override it:
 `op` is `and` (default) or `or`, at most 20 conditions (one bare condition, `{ "property", "operator", "value" }`, is also accepted as the `filter`; reads return the full form), 5 sorts. Properties are matched by name (any case), option
 names in `value` become options (an unknown one is refused, never created), `me` is allowed for person values. `columns`
 lists the ones you name in that order; the rest stay. A `kanban` view needs `groupBy` on a select, status, checkbox or
-person property (the first suitable one by default).
+person property (the first suitable one by default). `groupBy.order` is the board's column order for a select or status
+property: option names, and `(none)` for the "No value" column. Columns you leave out follow in their usual order; an
+unknown name is refused with `INVALID_INPUT`. A `db view update` that gives `groupBy` for the same property without
+`order` keeps the column order. Reads show `order` once it is set.
 
 Operators by property type (`value` as shown; `is_empty` and `is_not_empty` take none):
 
@@ -489,6 +503,6 @@ Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same 
 `tokenId`), `undo_activity` (one of `id`, `ids`, `since`; `force`), `list_trash` (`limit`, `cursor`), `restore` (`nodeId`), `list_unreviewed` (`by`, `limit`,
 `cursor`), `mark_reviewed` (`ids`), `capture` (`url`, `text`, `note`), `list_captures` (`status`, `limit`), `list_changes` (`since`, `cursor`, `limit`), `get_backlinks` (`pageId`). Vellwyn servers also expose the same tools over HTTP at
 `/api/v1/mcp` with the same API token as a Bearer token. The tools take the flags as camelCase inputs: `createOptions` on
-`upsert_database_row`; `confirm`, `addOptions`, `updateOptions` (`name`, `newName`, `color`, `group`) and `removeOptions`
+`upsert_database_row`; `confirm`, `addOptions`, `updateOptions` (`name`, `newName`, `color`, `group`), `removeOptions` and `moveOptions`
 on `update_database_property`; `confirm` on `delete_database_property`; `properties` (`name`, `type`, `options`) on
 `create_database`. Write calls count against the same per-minute limits as the CLI (`RATE_LIMITED`).

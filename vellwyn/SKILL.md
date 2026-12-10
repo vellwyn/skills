@@ -6,7 +6,7 @@ description: >-
   save, find or update something there.
 license: MIT
 metadata:
-  version: "0.7.0"
+  version: "0.7.2"
   homepage: https://vellwyn.com
 ---
 
@@ -19,8 +19,8 @@ list of commands, flags, output shapes and exit codes is in [references/commands
 ## 1. Check the setup first
 
 1. Run `vellwyn auth status --json`. If the command is not found, use `npx -y @vellwyn/cli` in its place.
-2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.7.0.
-   - **If `cli.version` is not `0.7.0`**, your copy of this guide doesn't match the installed CLI. Read the matching
+2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.7.2.
+   - **If `cli.version` is not `0.7.2`**, your copy of this guide doesn't match the installed CLI. Read the matching
      guide with `vellwyn skill show` (and `vellwyn skill show --file references/commands.md` for details) and follow it
      instead of this file. Do the same if any command prints that the skill was updated.
    - **If `cli.updateAvailable` is `true`**, tell the user once that a newer Vellwyn CLI is available and that they can
@@ -104,6 +104,11 @@ scope or the capture permission.
 - **To change part of a page use `page edit`** (`edit_blocks`): by block ID, insert, replace, delete, tick a to-do or set
   one block's text, all or nothing, and what a person is typing elsewhere on the page is kept. Table cells have no IDs:
   replace the whole table block. `page check` and `page insert` are shortcuts for one op.
+- **To put an existing database in a page** (shown as a table or board, with its rows and views shared with every other
+  place it is shown): find it with `vellwyn db list --json` or `search`, then send one op with `page edit <pageId>
+  --ops-file ops.json`: `{ "databaseBlock": { "databaseId": "<dbId>" }, "after": "<blockId>" | "start" | "end" }`
+  (`edit_blocks`). It needs no `--confirm`; a missing or trashed database gives `NOT_FOUND`, a page or folder ID
+  `INVALID_INPUT`. Don't create a copy of the rows: the block is a window onto the same database.
 - **`page update --body/--file/--stdin` replaces the whole body.** Do it only when the user asked for a rewrite:
   read the page first, keep everything they didn't ask to change, and say what you replaced. `page update` can also
   change `--title` and move the page with `--parent <id>` (`--parent root` moves it to the top level) without touching
@@ -148,8 +153,9 @@ What each type accepts (values arrive as text from the CLI):
 | date | `2026-12-08`, or with a time and a zone: `2026-12-08T14:30+07:00` or `...Z` (a time without a zone is rejected); a range uses `..` or `->`: `2026-12-08..2026-12-10`. Resolve "tomorrow" yourself |
 | person | member emails or names, separated by commas: `ana@example.com, Ben`; a name that fits two members is rejected with both listed. MCP also takes user IDs |
 | created or edited time, created or edited by, started or completed time | read-only; setting one is rejected |
+| unique_id | read-only, a counter the server fills in; shown as a key such as `VW-12` |
 
-An unknown property name is also rejected, with the list of valid properties and their types.
+**Row keys.** A Unique ID property gives each row a key such as `VW-12` (`key`, `null` while pending or without the property). Pass a key wherever a page or row ID goes (`page get VW-12`, `tasks done VW-12`); `search VW-12` lists it first. A prefix shared by two databases is refused, naming both: use the ID. In `db row update` and `trash` a bare number works too. One per database; set the prefix with `--prefix`. An unknown property name is also rejected, with the list of valid properties and their types.
 
 ### Changing a database's structure
 
@@ -161,7 +167,7 @@ An unknown property name is also rejected, with the list of valid properties and
   from Trash. Without `--confirm` (`confirm: true`) they are refused with `CONFIRM_REQUIRED` (exit 2) and the number of
   cells that would be cleared. **Ask the user, then repeat with `--confirm`.** If the user has told you to go ahead
   without asking (for this task, or as a standing instruction for autonomous work), pass `--confirm` straight away.
-- A new option, a rename or a recolor needs no confirmation.
+- No confirmation for a new option, rename, recolor or move. New options land last: `--move-option "Review=before:Done"`.
 - **More than a few rows: one call.** `vellwyn db row import <dbId> --file rows.json` (or `--csv rows.csv`) and
   `upsert_database_rows` take up to 100 rows `{rowId?, title?, cells?}`; all are checked first and one bad row refuses
   the call, naming its index. One Undo. No templates: use `upsert_database_row` with `templateId`.
