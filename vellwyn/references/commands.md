@@ -86,8 +86,9 @@ itself and unedited (never a downgrade) and says so on stderr: `Updated the Vell
 
 ### Staying current
 
+- `vellwyn update` installs the newest CLI with the package manager that installed it (npm, bun or pnpm, found from where the CLI lives) and then the next command refreshes the installed skill copies. A CLI run through npx, or one it can't place (a local build), is not changed: it prints the command to run. It never uses sudo: if the folder isn't writable it prints the command with `sudo` for the user to run (`PERMISSION_DENIED`, exit 1). Don't run it unless the user asks. `vellwyn update --check` only prints the installed and the newest version (JSON: `{ "version", "latest", "updateAvailable", "installer", "updateCommand" }`). Both ask the npm registry, so they need no login; an unreachable registry is `NETWORK_ERROR` (exit 1).
 - A command that reached the server prints `A newer Vellwyn CLI is available: ...` on stderr when the server names a
-  newer CLI, at most once a day per version (never after `auth login` or `auth status`, which show it themselves).
+  newer CLI (it says to run `vellwyn update`, or the npx command for an npx copy), at most once a day per version (never after `auth login` or `auth status`, which show it themselves).
 - `VELLWYN_SKILL_AUTO_UPDATE=0` turns the skill refresh off. `VELLWYN_NO_UPDATE_NOTICE=1` turns the update line off.
 - These lines go to stderr after the command, never to stdout. After a failed `--json` command stderr is still only the
   JSON error object; a refresh line is kept and printed after the next command that succeeds.
@@ -212,6 +213,17 @@ workspace's storage is full the answer is `QUOTA_EXCEEDED` (HTTP 507, exit 3): t
 With `--canvas` an image goes on the page's canvas instead (at most 800 wide, JSON `{ "elementId", "hash", "mime", "size",
 "kind", "canvas": true }`); `--place-json '{"rightOf":"<id>"}'` takes the place words of `canvas edit`, default the next free
 spot. Images only, otherwise `INVALID_INPUT`; not together with `--after`. Undo with `activity undo` removes the image.
+
+### `vellwyn attachment get <hash|blob:hash> [--out <path>] [--force]`
+
+Downloads a file of the workspace: the hash is the 64 hex characters of a `blob:<hash>` link in `page get`'s Markdown
+(an image or file attachment block). Saves to `--out`, default `./<hash>.<ext>` in the current folder (the extension comes
+from the file's type, none for an unknown type) and prints the path. It never overwrites a file unless `--force` is given
+(exit 2, `FILE_EXISTS`); a half-downloaded file is removed. JSON: `{ "path", "mime", "size" }`. A Read token is enough. A hash that is not 64 hex
+characters is exit 2; a hash that is not a file of this workspace is `NOT_FOUND` (exit 4). Read the saved file with your
+own file or image tools. The MCP tool `read_attachment` takes `hash` (with or without `blob:`) and returns an image
+(PNG, JPEG, GIF, WebP, AVIF) as image content, any other file as a base64 resource with its type; over 5 MB it
+answers `FILE_TOO_LARGE`: use the CLI.
 
 ### `vellwyn page edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
 
@@ -496,7 +508,7 @@ JSON: `{ "id", "undone": true }`.
 
 ### `vellwyn mcp [--profile <name>]`
 
-Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 34 tools (these, plus `list_templates`, `daily_tasks` and `set_task_stage`):
+Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 39 tools (these, plus `read_attachment` (`hash`), `attach_file`, `read_canvas`, `edit_canvas`, `add_diagram`, `list_templates`, `daily_tasks` and `set_task_stage`):
 `workspace_info`, `list_tree`, `search_notes`, `read_page`, `create_page`, `append_page`, `edit_blocks` (`pageId`, `ops`, `confirm`), `update_page`, `trash_page`,
 `list_databases`, `query_database`, `upsert_database_row`, `upsert_database_rows` (`databaseId`, `rows`), `add_view`, `update_view`, `delete_view`, `create_database`, `add_database_property`,
 `update_database_property`, `delete_database_property`, `trash_database_row`, `list_activity` (`limit`, `cursor`,

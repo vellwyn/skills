@@ -6,7 +6,7 @@ description: >-
   save, find or update something there.
 license: MIT
 metadata:
-  version: "0.7.2"
+  version: "0.8.0"
   homepage: https://vellwyn.com
 ---
 
@@ -19,8 +19,8 @@ list of commands, flags, output shapes and exit codes is in [references/commands
 ## 1. Check the setup first
 
 1. Run `vellwyn auth status --json`. If the command is not found, use `npx -y @vellwyn/cli` in its place.
-2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.7.2.
-   - **If `cli.version` is not `0.7.2`**, your copy of this guide doesn't match the installed CLI. Read the matching
+2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.8.0.
+   - **If `cli.version` is not `0.8.0`**, your copy of this guide doesn't match the installed CLI. Read the matching
      guide with `vellwyn skill show` (and `vellwyn skill show --file references/commands.md` for details) and follow it
      instead of this file. Do the same if any command prints that the skill was updated.
    - **If `cli.updateAvailable` is `true`**, tell the user once that a newer Vellwyn CLI is available and that they can
@@ -41,7 +41,7 @@ address), prefer them; everything below still applies, only the call differs.
 | `workspace` | `workspace_info` |
 | `tree` | `list_tree` |
 | `search` | `search_notes` |
-| `page get` | `read_page` |
+| `page get`, `attachment get` | `read_page`, `read_attachment` (an image comes back as an image you can see, other files as base64, up to 5 MB) |
 | `canvas get`, `canvas edit`, `canvas diagram` | `read_canvas`, `edit_canvas`, `add_diagram` |
 | `page create` | `create_page` |
 | `page append`, `page attach` | `append_page`, `attach_file` (base64, up to 5 MB) |
@@ -91,7 +91,7 @@ scope or the capture permission.
   a page too: it also has `databaseId` and `cells`.
 - `--blocks` adds a list of every block (`id`, `type`, `parentId`, `text`, `markdown`, and `label` for a database, daily
   tasks list or canvas frame) when you need to point at a block or edit one.
-- Only pages can be read this way. For a database use `db get`; for a folder use `tree --parent <id>`. The `origin` field tells you whether an AI wrote the page and whether a person has reviewed it yet.
+- Images and files on a page show in `markdown` only as `blob:<hash>` links (`![image](blob:<hash>)`): to see or open one run `vellwyn attachment get <hash> --out <file>` and read the saved file, or call `read_attachment`. A Read token is enough; a hash from another workspace is `NOT_FOUND`. Only pages can be read this way. For a database use `db get`; for a folder use `tree --parent <id>`. The `origin` field tells you whether an AI wrote the page and whether a person has reviewed it yet.
 - **Canvas pages.** `page get` shows `mode` (`page` or `canvas`); a `canvas` page (a whiteboard) holds only its page note as Markdown there, and a `hint` points to `vellwyn canvas get <pageId> --json` (`read_canvas`): an `outline` sentence, then `elements` in reading order (`id`, `type`, `text`, `frame`, `madeBy`, `box`) and connector `edges`. Above 150 elements you get a summary of frames and regions: read one frame with `--frame <id>`, or find elements with `--query <words>` (both add each element's nearest neighbours); `--full` reads up to 5,000. Pen strokes read as drawings, images by their alt text. Search hits on a canvas page have `mode: canvas`. `page create --canvas` makes a whiteboard; its body becomes the page note. Pen strokes stay as the person drew them.
 - **Editing a canvas.** Read it first, then send one `vellwyn canvas edit <pageId> --ops-file ops.json` (`edit_canvas`): a list of ops (`add` note, text, shape or frame, `connect`, `setText`, `style`, `move`, `resize`, `duplicate`, `delete`, `arrange`), all or nothing, one undo step. Give a new element a `ref` and use it later in the same call, so one call can add notes and connect them. Say where with one place word (`in`, `rightOf`, `leftOf`, `above`, `below`, `newFrame`, `at`), or leave it out for the next free spot; style words (`color`, `size`, `fill`, `mode`, arrows) are checked per type. The page note (id `page`) is the page body: edit it with `page edit`. A `delete` of more than 5 elements, of anything a person made, or too big to undo needs `--confirm` after you asked the user. Undo with `activity undo`. For a flowchart or state diagram write Mermaid and run `vellwyn canvas diagram <pageId> --file flow.mmd` (`add_diagram`): it is laid out for you, and `nodeIds` maps Mermaid ids to elements; other Mermaid types fail with `UNSUPPORTED_DIAGRAM`. `arrange` also lays shapes out as a `tree` or `flow`. Put an image on the board with `page attach <pageId> <file> --canvas`; show a frame in a page with a `frameBlock` op. Details in `references/commands.md`.
 
@@ -197,7 +197,7 @@ with `page edit` instead.
 
 A request body is at most 512 KB (`attach_file` excepted). A token may make 120 reads and 60 writes a minute; beyond that
 the answer is `RATE_LIMITED` (exit 1, HTTP 429): wait, retry, and prefer one big `page append`. `db get` returns at most
-200 rows. `page attach` takes up to 50 MB; `QUOTA_EXCEEDED` (exit 3) is a storage limit for the user.
+200 rows. `page attach` takes up to 50 MB; `attachment get` downloads any size, `read_attachment` at most 5 MB (`FILE_TOO_LARGE`); `QUOTA_EXCEEDED` (exit 3) is a storage limit for the user.
 
 ## 10. Capture
 
