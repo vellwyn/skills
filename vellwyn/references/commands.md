@@ -210,9 +210,9 @@ workspace's storage is full the answer is `QUOTA_EXCEEDED` (HTTP 507, exit 3): t
 `activity undo` removes the block (the file stays until the app's file cleanup). The MCP tool `attach_file` takes
 `pageId`, `filename`, `base64` (at most 5 MB decoded) and optional `after`, `canvas` and `place`.
 
-With `--canvas` an image goes on the page's canvas instead (at most 800 wide, JSON `{ "elementId", "hash", "mime", "size",
-"kind", "canvas": true }`); `--place-json '{"rightOf":"<id>"}'` takes the place words of `canvas edit`, default the next free
-spot. Images only, otherwise `INVALID_INPUT`; not together with `--after`. Undo with `activity undo` removes the image.
+With `--canvas` an image, video or audio file goes on the page's canvas instead (an image at most 800 wide, a video 640 x 360, an audio card 240 to 960 wide with a fixed height; JSON `{ "elementId", "hash", "mime", "size",
+"kind": "image" | "video" | "audio", "canvas": true }`); `--place-json '{"rightOf":"<id>"}'` takes the place words of `canvas edit`, default the next free
+spot. Images, video and audio only, otherwise `INVALID_INPUT`; not together with `--after`. Undo with `activity undo` removes the element.
 
 ### `vellwyn attachment get <hash|blob:hash> [--out <path>] [--force]`
 
