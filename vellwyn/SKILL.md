@@ -6,21 +6,19 @@ description: >-
   save, find or update something there.
 license: MIT
 metadata:
-  version: "0.9.0"
+  version: "0.10.0"
   homepage: https://vellwyn.com
 ---
 
 # Vellwyn
 
-Vellwyn is a notes app with pages, folders and databases. The `vellwyn` command line tool (npm package `@vellwyn/cli`)
-and Vellwyn's MCP tools let you work in the user's workspace on their behalf. This file is the short guide; the full
-list of commands, flags, output shapes and exit codes is in [references/commands.md](references/commands.md).
+Vellwyn is a notes app with pages, folders and databases. The `vellwyn` command line tool (npm package `@vellwyn/cli`) and Vellwyn's MCP tools let you work in the user's workspace on their behalf. This file is the short guide; the full list of commands, flags, output shapes and exit codes is in [references/commands.md](references/commands.md).
 
 ## 1. Check the setup first
 
 1. Run `vellwyn auth status --json`. If the command is not found, use `npx -y @vellwyn/cli` in its place.
-2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.9.0.
-   - **If `cli.version` is not `0.9.0`**, your copy of this guide doesn't match the installed CLI. Read the matching
+2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.10.0.
+   - **If `cli.version` is not `0.10.0`**, your copy of this guide doesn't match the installed CLI. Read the matching
      guide with `vellwyn skill show` (and `vellwyn skill show --file references/commands.md` for details) and follow it
      instead of this file. Do the same if any command prints that the skill was updated.
    - **If `cli.updateAvailable` is `true`**, tell the user once that a newer Vellwyn CLI is available and that they can
@@ -91,8 +89,8 @@ scope or the capture permission.
   a page too: it also has `databaseId` and `cells`.
 - `--blocks` adds a list of every block (`id`, `type`, `parentId`, `text`, `markdown`, and `label` for a database, daily
   tasks list or canvas frame) when you need to point at a block or edit one.
-- Images and files on a page show in `markdown` only as `blob:<hash>` links (`![image](blob:<hash>)`): to see or open one run `vellwyn attachment get <hash> --out <file>` and read the saved file, or call `read_attachment`. A Read token is enough; a hash from another workspace is `NOT_FOUND`. Only pages can be read this way. For a database use `db get`; for a folder use `tree --parent <id>`. The `origin` field tells you whether an AI wrote the page and whether a person has reviewed it yet.
-- **Canvas pages.** `page get` shows `mode` (`page` or `canvas`); a `canvas` page (a whiteboard) holds only its page note as Markdown there, and a `hint` points to `vellwyn canvas get <pageId> --json` (`read_canvas`): an `outline` sentence, then `elements` in reading order (`id`, `type`, `text`, `frame`, `madeBy`, `box`) and connector `edges`. Above 150 elements you get a summary of frames and regions: read one frame with `--frame <id>`, or find elements with `--query <words>` (both add each element's nearest neighbours); `--full` reads up to 5,000. Pen strokes read as drawings, images by their alt text, video and audio by their file name with type and duration. Search hits on a canvas page have `mode: canvas`. `page create --canvas` makes a whiteboard; its body becomes the page note. Pen strokes stay as the person drew them.
+- Images and files on a page show in `markdown` only as `blob:<hash>` links (`![image](blob:<hash>)`): to see or open one run `vellwyn attachment get <hash> --out <file>` and read the saved file, or call `read_attachment`. A Read token is enough; a hash from another workspace is `NOT_FOUND`. On a canvas, image, video and audio elements carry `file` (the hash): pass it to `attachment get` / `read_attachment` the same way. Only pages and canvases can be read this way. For a database use `db get`; for a folder use `tree --parent <id>`. The `origin` field tells you whether an AI wrote the page and whether a person has reviewed it yet.
+- **Canvas pages.** `page get` shows `mode` (`page` or `canvas`); a `canvas` page (a whiteboard) holds only its page note as Markdown there, and a `hint` points to `vellwyn canvas get <pageId> --json` (`read_canvas`): an `outline` sentence, then `elements` in reading order (`id`, `type`, `text`, `frame`, `madeBy`, `box`) and connector `edges`. Above 150 elements you get a summary of frames and regions: read one frame with `--frame <id>`, or find elements with `--query <words>` (both add each element's nearest neighbours); `--full` reads up to 5,000. Pen strokes read as drawings, images by their alt text, video and audio by their file name with type and duration; images, video and audio also have `file`. Search hits on a canvas page have `mode: canvas`. `page create --canvas` makes a whiteboard; its body becomes the page note. Pen strokes stay as the person drew them.
 - **Editing a canvas.** Read it first, then send one `vellwyn canvas edit <pageId> --ops-file ops.json` (`edit_canvas`): a list of ops (`add` note, text, shape or frame, `connect`, `setText`, `style`, `move`, `resize`, `duplicate`, `delete`, `arrange`), all or nothing, one undo step. Give a new element a `ref` and use it later in the same call, so one call can add notes and connect them. Say where with one place word (`in`, `rightOf`, `leftOf`, `above`, `below`, `newFrame`, `at`), or leave it out for the next free spot; style words (`color`, `size`, `fill`, `mode`, arrows) are checked per type. The page note (id `page`) is the page body: edit it with `page edit`. A `delete` of more than 5 elements, of anything a person made, or too big to undo needs `--confirm` after you asked the user. Undo with `activity undo`. For a flowchart or state diagram write Mermaid and run `vellwyn canvas diagram <pageId> --file flow.mmd` (`add_diagram`): it is laid out for you, and `nodeIds` maps Mermaid ids to elements; other Mermaid types fail with `UNSUPPORTED_DIAGRAM`. `arrange` also lays shapes out as a `tree` or `flow`. Put an image, a video or an audio file on the board with `page attach <pageId> <file> --canvas` (other files are refused; ops can move, resize, duplicate, delete and arrange video and audio but not create them, and an audio card's height is fixed, its width 240 to 960); show a frame in a page with a `frameBlock` op. Details in `references/commands.md`.
 
 ## 6. Write safely
@@ -195,15 +193,11 @@ with `page edit` instead.
 
 ## 9. Limits
 
-A request body is at most 512 KB (`attach_file` excepted). A token may make 120 reads and 60 writes a minute; beyond that
-the answer is `RATE_LIMITED` (exit 1, HTTP 429): wait, retry, and prefer one big `page append`. `db get` returns at most
-200 rows. `page attach` takes up to 50 MB; `attachment get` downloads any size, `read_attachment` at most 5 MB (`FILE_TOO_LARGE`); `QUOTA_EXCEEDED` (exit 3) is a storage limit for the user.
+A request body is at most 512 KB (`attach_file` excepted). A token may make 120 reads and 60 writes a minute; beyond that the answer is `RATE_LIMITED` (exit 1, HTTP 429): wait, retry, and prefer one big `page append`. `db get` returns at most 200 rows. `page attach` takes up to 50 MB; `attachment get` downloads any size, `read_attachment` at most 5 MB (`FILE_TOO_LARGE`); `QUOTA_EXCEEDED` (exit 3) is a storage limit for the user.
 
 ## 10. Capture
 
-For "save this link for later" or "jot this down", `vellwyn capture --url "https://..." --note "why it matters" --json`
-puts it in the user's capture queue to file later (`--text <text>` or `--stdin` for plain text). It returns an `id` and a
-`status`. A capture-only API token can do only this.
+For "save this link for later" or "jot this down", `vellwyn capture --url "https://..." --note "why it matters" --json` puts it in the user's capture queue to file later (`--text <text>` or `--stdin` for plain text). It returns an `id` and a `status`. A capture-only API token can do only this.
 
 ## 11. Working on your own
 
@@ -247,3 +241,8 @@ When the user lets you work through a task without checking every step:
 - **Move a task with `tasks start|done|todo <rowId>`** (`set_task_stage`), never by editing the Status or checkbox cell
   with `db row update`: this stamps Started on and Completed on as a click does. A checkbox database has only `todo` and
   `done`. It is logged and can be undone with `activity undo`.
+
+## 13. End-to-end encrypted pages
+
+On Vellwyn Cloud a person can encrypt a page, canvas or database end to end: its content and files are encrypted on their devices, so neither you nor the server can read them. **The title and icon are not encrypted.** Tree entries, search hits (found by title only), `db list` entries and `db get` rows of such pages carry `encrypted: true`; `db get` of an encrypted database lists only row titles, icons and keys. Reading or changing the content (`page get`, `page edit`, `canvas get`, cells, properties, views, `attachment get` of its files, `activity undo` of an earlier change) fails with `ENCRYPTED` (exit 2; `--json` adds `details: { id, title, icon }`). `tasks` leaves encrypted databases out (`skipped` reason `encrypted`, `excludedEncrypted` counts their rows).
+**Tell the user** the page is end-to-end encrypted, only its title and icon are readable, and they can open it in the Vellwyn app. Don't retry or look for the content another way. A page you create under an encrypted page is not encrypted.

@@ -1,7 +1,7 @@
 # vellwyn command reference
 
 Every command accepts `--json`. With `--json`, a result is one JSON document on stdout and an error is
-`{"error":{"code":"...","message":"..."}}` on stderr. Without it, output is for people and may change.
+`{"error":{"code":"...","message":"..."}}` on stderr (`ENCRYPTED` adds `"details":{"id","title","icon"}`). Without it, output is for people and may change.
 
 ## Global options
 
@@ -25,7 +25,7 @@ own server is never sent to Cloud.
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Success                                                                                                                                           |
 | 1    | Other failure: network error, server error, rate limit (`RATE_LIMITED`, HTTP 429), the token's daily change limit (`BUDGET_EXCEEDED`, HTTP 429; the message holds the next allowed time) |
-| 2    | Usage or validation: unknown flag, missing value, bad cell value (`INVALID_CELL`), `INVALID_INPUT`, body over 512 KB, `CONTAINS_PROTECTED_BLOCKS`, `CONFIRM_REQUIRED`, `UNDO_CONFLICT` |
+| 2    | Usage or validation: unknown flag, missing value, bad cell value (`INVALID_CELL`), `INVALID_INPUT`, body over 512 KB, `CONTAINS_PROTECTED_BLOCKS`, `CONFIRM_REQUIRED`, `UNDO_CONFLICT`, `ENCRYPTED` (an end-to-end encrypted page, HTTP 409) |
 | 3    | Not logged in (`NOT_LOGGED_IN`), token rejected, read-only token used to write, plan or account problem                                           |
 | 4    | Not found (`NOT_FOUND`)                                                                                                                           |
 
@@ -105,12 +105,12 @@ set only when `remaining` is 0. The text output adds `Changes in the last 24 hou
 
 Lists the tree below `--parent` (the top level by default). `--depth` 0 to 20 (default 20). `--rows` also descends into
 databases. JSON: `{ "nodes": [ { "id", "kind", "title", "parentId", "path": [names], "icon", "isRow", "trashed", "depth",
-"updatedAt" } ] }`.
+"updatedAt", "encrypted" (true, only for an end-to-end encrypted page or database) } ] }`.
 
 ### `vellwyn search <query> [--limit <n>] [--trashed]`
 
 Full-text search over pages and database rows. JSON: `{ "indexing", "results": [ { "pageId", "title", "path",
-"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" and "key" (rows only), "updatedAt" } ] }`. A query shaped like a key (`VW-12`) lists that row first.
+"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" and "key" (rows only), "encrypted" (true only), "updatedAt" } ] }`. A query shaped like a key (`VW-12`) lists that row first. An encrypted page is found by its title only (empty snippet).
 
 ### `vellwyn capture [--url <url>] [--text <text>] [--note <note>] [--stdin]`
 
@@ -148,7 +148,7 @@ Reads a page's canvas (MCP `read_canvas`: `pageId`, `frameId`, `detail`, `query`
 "mode", "trashed", "outline", "detail" ("summary" or "full"), "total", "counts", "pageNote", "frame", "elements", "edges",
 "frames", "regions", "matches", "truncated", "hint" }`. `elements` are in reading order: `{ "id", "type", "text", "frame",
 "size", "shape", "color", "madeBy" ("agent" or "person"), "box" {x,y,w,h}, "from" and "to" (connectors), "drawing" (pen
-strokes), "alt" (images), "neighbours" {left,right,above,below} }`; `neighbours` names the nearest element on each side
+strokes), "alt" (images), "file" (images, video and audio: the file hash), "neighbours" {left,right,above,below} }`; `neighbours` names the nearest element on each side
 (`above` is the one above it). `edges` are `{ "id", "from", "to", "label" }`. Up to 150 elements read in full; above that
 the default is a summary: `frames` (title, counts, first texts) and `regions` (an 8 by 8
 grid for what is outside frames). `--frame` reads one frame in full, `--query` finds elements whose text holds every word
@@ -220,10 +220,10 @@ Downloads a file of the workspace: the hash is the 64 hex characters of a `blob:
 (an image or file attachment block). Saves to `--out`, default `./<hash>.<ext>` in the current folder (the extension comes
 from the file's type, none for an unknown type) and prints the path. It never overwrites a file unless `--force` is given
 (exit 2, `FILE_EXISTS`); a half-downloaded file is removed. JSON: `{ "path", "mime", "size" }`. A Read token is enough. A hash that is not 64 hex
-characters is exit 2; a hash that is not a file of this workspace is `NOT_FOUND` (exit 4). Read the saved file with your
+characters is exit 2; a hash that is not a file of this workspace is `NOT_FOUND` (exit 4). Hashes also come from `canvas get`'s `file` on image, video and audio elements. Read the saved file with your
 own file or image tools. The MCP tool `read_attachment` takes `hash` (with or without `blob:`) and returns an image
 (PNG, JPEG, GIF, WebP, AVIF) as image content, any other file as a base64 resource with its type; over 5 MB it
-answers `FILE_TOO_LARGE`: use the CLI.
+answers `FILE_TOO_LARGE`: use the CLI. A file of an end-to-end encrypted page is `ENCRYPTED` (exit 2).
 
 ### `vellwyn page edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
 
@@ -283,7 +283,8 @@ the workspace's links are still being collected, so the list may be partial: ask
 
 ### `vellwyn db list`
 
-JSON: `{ "databases": [ { "id", "title", "path", "propertyCount", "rowCount", "updatedAt" } ] }`.
+JSON: `{ "databases": [ { "id", "title", "path", "propertyCount", "rowCount", "updatedAt" } ] }`. An end-to-end
+encrypted database has `"encrypted": true` and no `propertyCount`.
 
 ### `vellwyn db get <dbId> [--limit <n>] [--offset <n>] [--view <viewId>] [--search <text>]`
 
@@ -292,6 +293,9 @@ multi-select and status only) } ], "views": [ { "id", "name", "type" } ], "total
 "id", "key" (`null` without a Unique ID), "title", "icon", "cells": { "<property name>": value }, "createdAt", "updatedAt" } ] }`. `--limit` 1 to 200
 (default 100). Text output shows each option's color, e.g. `Done (green)`. Cells hold option names, not IDs; an empty cell is left out and a checkbox is always present. Person cells hold user IDs
 and the answer adds `"people": { "<userId>": { "name", "email" } }`; a date cell reads back as `{ "start", "end" }` (`end` only for a range), a time of day in UTC such as `2026-12-08T07:30:00.000Z`.
+An end-to-end encrypted database answers `"encrypted": true` with empty `properties` and `views`, and its rows (sorted
+by creation) carry `"encrypted": true`, their title, icon and key, and empty `cells`; `--search` matches titles, and
+`--view` is `ENCRYPTED`.
 
 ### `vellwyn db create --title <t> [--parent <id>|--inbox] [--kanban] [--prop-def "Name:type[:opt1,opt2]" ...]`
 
@@ -431,8 +435,10 @@ Without `--db`, the workspace's page templates; with it, that database's row tem
 The user's Daily tasks list. `--tz` is an IANA zone (default: the machine's); `--day` defaults to today in that zone. JSON:
 `{ "day", "timeZone", "since", "yesterday": { "completed": [task], "started": [task] }, "today": [ { "databaseId",
 "name", "tasks": [task], "hidden" } ] or null, "thisDay": same shape or null (for a day other than today), "skipped": [ {
-"databaseId", "reason" } ], "hint" (only when no task databases are picked) }`, where a task is `{ "rowId",
-"databaseId", "title", "stage" (todo, in_progress or done), "option" }`. A bad zone or day gives exit 2.
+"databaseId", "reason" } ], "excludedEncrypted" (rows of end-to-end encrypted databases left out; only when there are
+some), "hint" (only when no task databases are picked) }`, where a task is `{ "rowId",
+"databaseId", "title", "stage" (todo, in_progress or done), "option" }`. A bad zone or day gives exit 2. An encrypted
+task database is in `skipped` with reason `encrypted`.
 
 ### `vellwyn tasks start <rowId>`
 
@@ -502,7 +508,7 @@ ask the user; `--force` applies to the whole batch), the error's own code otherw
 Reverses one change from the list. Refused with `UNDO_CONFLICT` (exit 2) when the item changed since; `--force` undoes
 anyway and overwrites those edits, so ask the user first. An undo is itself a change: it counts against the daily limit
 (`BUDGET_EXCEEDED`, exit 1) and can't be undone again. `INVALID_INPUT` when it was already undone or can't be undone.
-JSON: `{ "id", "undone": true }`.
+`ENCRYPTED` (exit 2) when the page has been end-to-end encrypted since. JSON: `{ "id", "undone": true }`.
 
 ## MCP (stdio)
 
