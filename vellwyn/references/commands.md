@@ -132,7 +132,8 @@ JSON: `{ "id", "title", "parentId", "path", "icon", "origin" (null, or { "by": "
 "mode" ("page" or "canvas"), "hint" (canvas pages, or pages holding a canvas), "isRow", "databaseId", "key" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "parentId",
 "text", "markdown", "label", "checked" } ] (only with `--blocks`; `checked` only on to-do items, shown as `[x]` or `[ ]`) }`. `blocks` lists every block, nested ones included and also
 dividers, empty paragraphs and database, daily tasks and canvas frame blocks. `parentId` is the enclosing toggle,
-callout or list item (else null); `markdown` is that block with its children; `label` is set for a database (its
+callout or list item, or the column for a block in a column (a `column` block's parent is its `columnList` layout,
+and it has `width` when set; else null); `markdown` is that block with its children; `label` is set for a database (its
 title), daily tasks and canvas frame blocks. `--raw` only changes the human-readable output. Pages only: a folder or database gives
 exit 4.
 
@@ -250,7 +251,38 @@ block an earlier op removed, `check` on a block that is not a to-do, or `setText
 `INVALID_INPUT` (exit 2). Replacing or deleting a database, daily tasks or canvas frame block, or replacing a table with
 merged cells, colors or column widths, gives `CONFIRM_REQUIRED` (exit 2, the message says what would be lost): ask the
 user, then repeat with `--confirm`. Table cells have no IDs, so edit a table by replacing the table block with a
-Markdown table. JSON: `{ "pageId", "applied", "newBlockIds": [[ids] per op] }`.
+Markdown table. For column layouts see "Columns" below. JSON: `{ "pageId", "applied", "newBlockIds": [[ids] per op] }`.
+
+### Columns
+
+Blocks side by side (2 to 5 columns, a "column layout") are written with HTML comment markers, a blank line around each:
+
+```markdown
+<!-- rn:columns {"widths":[0.6,0.4]} -->
+
+<!-- rn:column -->
+
+Left side text.
+
+<!-- rn:column -->
+
+Right side text.
+
+<!-- rn:/columns -->
+```
+
+`widths` (fractions, one per column) is optional; leave it out for equal columns. Any blocks can go in a column, a
+layout inside a column too. Other Markdown apps show the blocks one after another. To add columns, `page append` or
+insert this Markdown. In `page get --blocks` a layout is a `columnList` block, each column a `column` block whose
+`parentId` is the layout (with `width` when set), and a block in a column has the column as its `parentId`. With
+`page edit`:
+
+- To change a column, insert after, replace or delete a block inside it; a new block after one in a column stays in
+  that column. Target the `columnList` block to insert after, replace or delete the whole layout.
+- A `column` ID works only with `delete`: that column goes, the others stay. A layout left with one column stays a
+  layout (it reads as ordinary blocks in the Markdown); a column whose last block you delete is removed.
+- Databases, daily tasks lists and canvas frames can't go inside a column: insert them after the `columnList` block.
+  Other ops on a column, or `setText` and `check` on a layout, give `INVALID_INPUT` saying what to target instead.
 
 ### `vellwyn page check <pageId> <blockId> [--off]`
 

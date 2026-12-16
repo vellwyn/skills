@@ -6,7 +6,7 @@ description: >-
   save, find or update something there.
 license: MIT
 metadata:
-  version: "0.10.0"
+  version: "0.10.1"
   homepage: https://vellwyn.com
 ---
 
@@ -17,8 +17,8 @@ Vellwyn is a notes app with pages, folders and databases. The `vellwyn` command 
 ## 1. Check the setup first
 
 1. Run `vellwyn auth status --json`. If the command is not found, use `npx -y @vellwyn/cli` in its place.
-2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.10.0.
-   - **If `cli.version` is not `0.10.0`**, your copy of this guide doesn't match the installed CLI. Read the matching
+2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.10.1.
+   - **If `cli.version` is not `0.10.1`**, your copy of this guide doesn't match the installed CLI. Read the matching
      guide with `vellwyn skill show` (and `vellwyn skill show --file references/commands.md` for details) and follow it
      instead of this file. Do the same if any command prints that the skill was updated.
    - **If `cli.updateAvailable` is `true`**, tell the user once that a newer Vellwyn CLI is available and that they can
@@ -184,11 +184,12 @@ Bodies are written and read as Markdown. These keep their structure:
 - Math: `$inline$` and `$$block$$`. Images `![alt](url)`.
 - Callouts: `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, `> [!CAUTION]`, `> [!IMPORTANT]`.
 - Toggles: `<details><summary>Title</summary> ... </details>`.
+- Columns (blocks side by side): `<!-- rn:columns -->`, then `<!-- rn:column -->` before each column's blocks, then `<!-- rn:/columns -->`, blank lines around each marker. In `page get --blocks` a layout is a `columnList` block holding `column` blocks; with `page edit` target a block inside a column to change that column, or the `columnList` block for the whole layout; a `column` ID works only with `delete` (the other columns stay, and one left stays a layout). Details and widths: "Columns" in `references/commands.md`.
 - Links to other pages are written `[Title](rn:page:<pageId>)`, and dates `[2026-12-08](rn:date:2026-12-08)`. Keep these
   exactly as you read them. A bare link on its own line becomes a bookmark.
 
 What does not: a database can't be created from Markdown (it comes back as a plain link), and colors, alignment and
-column widths are lost. Never rewrite a page you read in order to "tidy" it: you would lose those; edit single blocks
+table column widths are lost. Never rewrite a page you read in order to "tidy" it: you would lose those; edit single blocks
 with `page edit` instead.
 
 ## 9. Limits
