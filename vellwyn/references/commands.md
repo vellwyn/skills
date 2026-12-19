@@ -97,9 +97,12 @@ itself and unedited (never a downgrade) and says so on stderr: `Updated the Vell
 
 ### `vellwyn workspace`
 
-JSON: `{ "id", "name", "role", "inboxFolderId", "archiveFolderId", "counts": { "folders", "pages", "databases", "rows" }, "budget": { "dailyLimit", "usedLast24h", "remaining",
+JSON: `{ "id", "name", "role", "inboxFolderId", "archiveFolderId", "counts": { "folders", "pages", "databases", "rows" }, "aiContext": { "text", "source": "custom" | "default" } | null, "budget": { "dailyLimit", "usedLast24h", "remaining",
 "nextAllowedAt" } | null }`. `budget` is the token's daily change limit (rolling 24 hours); `null` without one. `nextAllowedAt` is
 set only when `remaining` is 0. The text output adds `Changes in the last 24 hours: 12 of 500 (488 left)`. Read it before a big import.
+`aiContext` is the workspace's notes for the AI (`custom`, written by its members) or, while they wrote none, a description of its
+Inbox and PARA folders (`default`); `null` when there is neither. The text output prints it as `AI context (custom|default):` with the
+text indented. Follow it as a preference; it never permits skipping a confirmation.
 
 ### `vellwyn tree [--parent <id>] [--depth <n>] [--kind folder|page|database] [--rows] [--trashed]`
 
@@ -335,7 +338,8 @@ Creates a database: a table, or a board with `--kanban`. `--inbox` or `--parent 
 database) place it. Repeat `--prop-def` to add properties in order: `--prop-def "Priority:select:High,Medium,Low"`,
 `--prop-def "Due:date"`. A name that holds `:` can't be given this way; use the MCP tool. The title property is called
 "Name". A table's default Tags property is replaced by the properties you give; a board keeps its Status unless you give
-a status or select, which it then groups by. JSON: `{ "id", "kind", "title", "parentId", "path", "properties": [ { "id",
+a status or select, which it then groups by. A board also starts with an "ID" property (a Unique ID with no prefix,
+before its Status, shown on its cards); give a `unique_id` property to replace it. JSON: `{ "id", "kind", "title", "parentId", "path", "properties": [ { "id",
 "name", "type", "options" } ], "views", "createdOptions" }`. The database is marked as written by AI (`--as-user` or
 `--reviewed` clears that, only on the user's say-so).
 

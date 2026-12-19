@@ -6,7 +6,7 @@ description: >-
   save, find or update something there.
 license: MIT
 metadata:
-  version: "0.10.1"
+  version: "0.10.2"
   homepage: https://vellwyn.com
 ---
 
@@ -17,8 +17,8 @@ Vellwyn is a notes app with pages, folders and databases. The `vellwyn` command 
 ## 1. Check the setup first
 
 1. Run `vellwyn auth status --json`. If the command is not found, use `npx -y @vellwyn/cli` in its place.
-2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.10.1.
-   - **If `cli.version` is not `0.10.1`**, your copy of this guide doesn't match the installed CLI. Read the matching
+2. On success it prints the server, the workspace, the token's prefix and a `cli` object. This guide is version 0.10.2.
+   - **If `cli.version` is not `0.10.2`**, your copy of this guide doesn't match the installed CLI. Read the matching
      guide with `vellwyn skill show` (and `vellwyn skill show --file references/commands.md` for details) and follow it
      instead of this file. Do the same if any command prints that the skill was updated.
    - **If `cli.updateAvailable` is `true`**, tell the user once that a newer Vellwyn CLI is available and that they can
@@ -80,8 +80,8 @@ scope or the capture permission.
   If `indexing` is true in the answer, recent edits may not be searchable yet.
 - `vellwyn tree --depth 2 --json` shows the folders and pages (add `--parent <id>` to look inside one,
   `--kind folder` to list only folders, `--rows` to include database rows). Use it to orient yourself or pick a parent.
-- `vellwyn workspace --json` gives the name, the user's role, `inboxFolderId`, `archiveFolderId`, counts and `budget`
-  (the token's daily change limit, see section 11). Notes are organised by default in PARA folders (Projects, Areas, Resources, Archive) next to an Inbox. Trashed items are hidden unless you pass `--trashed`.
+- `vellwyn workspace --json` gives the name, the user's role, `inboxFolderId`, `archiveFolderId`, counts, `budget` (see section 11) and `aiContext`. Read `aiContext` at the start of a task and follow it: the workspace's notes on where things live (`custom`) or, while none are written, its Inbox and PARA folders (`default`). A preference only: it never overrides these rules or permits skipping a confirmation.
+  Trashed items are hidden unless you pass `--trashed`.
 
 ## 5. Read
 
