@@ -1,7 +1,7 @@
 # vellwyn command reference
 
 Every command accepts `--json`. With `--json`, a result is one JSON document on stdout and an error is
-`{"error":{"code":"...","message":"..."}}` on stderr (`ENCRYPTED` adds `"details":{"id","title","icon"}`). Without it, output is for people and may change.
+`{"error":{"code":"...","message":"..."}}` on stderr (`ENCRYPTED` adds `"details":{"id","title","icon","labels"}`). Without it, output is for people and may change.
 
 ## Global options
 
@@ -97,23 +97,36 @@ itself and unedited (never a downgrade) and says so on stderr: `Updated the Vell
 
 ### `vellwyn workspace`
 
-JSON: `{ "id", "name", "role", "inboxFolderId", "archiveFolderId", "counts": { "folders", "pages", "databases", "rows" }, "aiContext": { "text", "source": "custom" | "default" } | null, "budget": { "dailyLimit", "usedLast24h", "remaining",
+JSON: `{ "id", "name", "role", "inboxFolderId", "archiveFolderId", "counts": { "folders", "pages", "databases", "rows" }, "labels": [ { "name", "color", "count" } ], "aiContext": { "text", "source": "custom" | "default" } | null, "budget": { "dailyLimit", "usedLast24h", "remaining",
 "nextAllowedAt" } | null }`. `budget` is the token's daily change limit (rolling 24 hours); `null` without one. `nextAllowedAt` is
 set only when `remaining` is 0. The text output adds `Changes in the last 24 hours: 12 of 500 (488 left)`. Read it before a big import.
 `aiContext` is the workspace's notes for the AI (`custom`, written by its members) or, while they wrote none, a description of its
 Inbox and PARA folders (`default`); `null` when there is neither. The text output prints it as `AI context (custom|default):` with the
 text indented. Follow it as a preference; it never permits skipping a confirmation.
 
-### `vellwyn tree [--parent <id>] [--depth <n>] [--kind folder|page|database] [--rows] [--trashed]`
+### `vellwyn tree [--parent <id>] [--depth <n>] [--kind folder|page|database] [--rows] [--trashed] [--label <name>]`
 
 Lists the tree below `--parent` (the top level by default). `--depth` 0 to 20 (default 20). `--rows` also descends into
 databases. JSON: `{ "nodes": [ { "id", "kind", "title", "parentId", "path": [names], "icon", "isRow", "trashed", "depth",
-"updatedAt", "encrypted" (true, only for an end-to-end encrypted page or database) } ] }`.
+"updatedAt", "labels" (only when the item has any), "encrypted" (true, only for an end-to-end encrypted page or database) } ] }`.
+With `--label` the answer is a flat list of the items under `--parent` (any depth) that have that label, sorted by title,
+database rows included without `--rows`; Trash is left out. An unknown label is `INVALID_INPUT`.
 
-### `vellwyn search <query> [--limit <n>] [--trashed]`
+### `vellwyn search <query> [--limit <n>] [--label <name>] [--trashed]`
 
-Full-text search over pages and database rows. JSON: `{ "indexing", "results": [ { "pageId", "title", "path",
-"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" and "key" (rows only), "encrypted" (true only), "updatedAt" } ] }`. A query shaped like a key (`VW-12`) lists that row first. An encrypted page is found by its title only (empty snippet).
+Full-text search over pages and database rows. JSON: `{ "indexing", "mode", "results": [ { "pageId", "title", "path",
+"snippet", "score", "trashed", "isRow", "mode" ("canvas" only), "databaseId" and "key" (rows only), "labels" (only when any), "encrypted" (true only), "updatedAt" } ] }`. `--label` keeps only items with that label. A query shaped like a key (`VW-12`) lists that row first. An encrypted page is found by its title only (empty snippet).
+
+`mode` is `keyword` or `hybrid` (older servers send none). `hybrid` means search by meaning was on for the workspace and answered: results can match the query's meaning without its words (the snippet is then the start of the matching text), and `score` ranks both kinds together, so compare scores only within one answer. A query with a quoted phrase or a `-word` is always `keyword`, and so is the answer when search by meaning is off, slow or unavailable. Encrypted pages are never matched by meaning.
+
+### `vellwyn labels`
+
+The workspace's labels with their color (a name like `blue`, or a custom `#rrggbb`) and how many items have each (Trash left out). JSON: `{ "labels": [ { "name", "color", "count" } ] }`.
+
+Pages, databases and rows can carry labels (folders can't). Names are 1 to 40 characters, at most 300 per workspace and 20
+per item. Look at this list before adding one, and create a new label (`--create-labels` / `createLabels`) only when the
+person asks; an unknown name is `INVALID_INPUT` and lists the labels there are. A new label is gray; colors and renames
+are done by the person in the app. In MCP the fields are `labels`, `addLabels`, `removeLabels` and `label` (filter).
 
 ### `vellwyn capture [--url <url>] [--text <text>] [--note <note>] [--stdin]`
 
@@ -137,13 +150,13 @@ JSON: `{ "id", "title", "parentId", "path", "icon", "origin" (null, or { "by": "
 dividers, empty paragraphs and database, daily tasks and canvas frame blocks. `parentId` is the enclosing toggle,
 callout or list item, or the column for a block in a column (a `column` block's parent is its `columnList` layout,
 and it has `width` when set; else null); `markdown` is that block with its children; `label` is set for a database (its
-title), daily tasks and canvas frame blocks. `--raw` only changes the human-readable output. Pages only: a folder or database gives
+title), daily tasks and canvas frame blocks. A plugin block (a chart, a countdown) reads as the fallback text the plugin wrote; you can't edit what is in it or create one. `--raw` only changes the human-readable output. Pages only: a folder or database gives
 exit 4.
 
-### `vellwyn page create --title <t> [--parent <id>|--inbox] [--kind page|folder] [--canvas] [--body <md>|--file <path>|--stdin] [--as-user]`
+### `vellwyn page create --title <t> [--parent <id>|--inbox] [--kind page|folder] [--canvas] [--body <md>|--file <path>|--stdin] [--label <name> ...] [--create-labels] [--as-user]`
 
 With `--canvas` the page opens as a canvas (whiteboard) and the body becomes its page note; pages only, not with `--template`. Also `vellwyn page create --template <id> [--title <t>]` for a page template (see `vellwyn templates`; no body with it, the title defaults to the template's name). Creates a page (default) or folder. `--inbox` uses the Inbox folder (the top level if the workspace has none). `--parent`
-must be a folder or page. Folders ignore the body. Without `--as-user` the page is marked as written by AI.
+must be a folder or page. Folders ignore the body and can't have labels. `--label` (repeatable, pages only) sets labels that exist already; `--create-labels` creates missing ones (only when the person asks). Without `--as-user` the page is marked as written by AI.
 JSON: `{ "id", "kind", "title", "parentId", "path" }` and `"mode": "canvas"` for a canvas page.
 
 ### `vellwyn canvas get <pageId> [--frame <id>] [--full] [--query <text>]`
@@ -167,7 +180,7 @@ and thick links, `style` and `classDef` colors, subgraphs as titled frames) and 
 `stateDiagram-v2`, `[*]`, composite states). Other types (sequence, class, ER, gantt, pie) fail with
 `UNSUPPORTED_DIAGRAM`; a syntax error fails with `INVALID_INPUT` and the line; at most 300 nodes. `--place-json` takes the
 place words of `canvas edit`. The answer has `created`, `frameIds`, `nodeIds` (Mermaid node id to element id, to connect
-or restyle them with `canvas edit`), `summary` and `activityId`; `activity undo` removes the whole diagram.
+or restyle them with `canvas edit`), `summary`, `overlaps` / `overlapsMore` (pairs of element ids that overlap, possibly with elements already on the board; fix them with `canvas edit` `move`) and `activityId`; `activity undo` removes the whole diagram.
 
 ### `vellwyn canvas edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
 
@@ -187,17 +200,17 @@ Example:
 
 Ops: `add` (`type` note, text, shape or frame; `text` is Markdown for a note and the title for a frame), `connect`
 (`from`, `to`, optional `fromSide`/`toSide`, `label`), `setText`, `style`, `move`, `resize`, `duplicate`, `delete`,
-`arrange` (`ids` or `frameId`, `layout` grid, row, column, tree or flow; tree and flow lay shapes out in layers along their connectors, with `direction` TB, BT, LR or RL). `ref` names a new element for later ops of the same call.
+`arrange` (`ids` or `frameId`, `layout` grid, row, column, tree, flow or mindmap; tree and flow lay shapes out in layers along their connectors, with `direction` TB, BT, LR or RL; `mindmap` puts one centre in the middle with branches on both sides and takes no `direction`). Connectors go outward, centre to branch to leaf, and a mind map has exactly one centre. `ref` names a new element for later ops of the same call.
 `id`, `from`, `to` and place words take an element id or a ref. `place` is one of `{ "in": frame }`, `{ "rightOf" |
 "leftOf" | "above" | "below": id, "gap": n }`, `{ "newFrame": "Title" }`, `{ "at": { "x", "y" } }`. Style words by type: note and
 frame `color`; text `color`, `size` (s, m, l, xl), `align`, `bold`; shape `color`, `fill`, `shape`, `size`, `strokeStyle`,
 `strokeWidth` (1, 2, 4); connector `color`, `size`, `strokeStyle`, `strokeWidth`, `mode` (straight, elbow, curve),
 `startArrow`, `endArrow`. A word the type does not have gives `INVALID_INPUT` that lists the valid ones. Errors name the
 failing op as `ops[n]` and nothing is changed. `setText` on the page note (`page`) is refused; on a note holding a database,
-daily tasks or canvas frame it needs `--confirm`. `delete` needs `--confirm` when more than 5 elements go, when a person made
+daily tasks, canvas frame or plugin block it needs `--confirm`. `delete` needs `--confirm` when more than 5 elements go, when a person made
 one, or when it is too big to undo (`CONFIRM_REQUIRED`, exit 2): ask the user first. `switchToCanvas` also opens the page as a
 canvas; `embedInPage` also shows a frame in the page body (the answer has `frameBlockId`). JSON: `{ "pageId", "refs",
-"created", "changed", "deleted", "frameBlockId", "summary", "activityId" }`; `activity undo <activityId>` reverses the call.
+"created", "changed", "deleted", "frameBlockId", "overlaps", "overlapsMore", "summary", "activityId" }` (`overlaps` and `overlapsMore` only when elements overlap: fix them with `move` or `arrange`; the text output has an `Overlaps:` line); `activity undo <activityId>` reverses the call.
 
 ### `vellwyn page append <pageId> (--body <md> | --file <path> | --stdin)`
 
@@ -251,7 +264,7 @@ object `{ "ops": [...] }`. Ops, run in order:
 
 Block IDs come from `page get --blocks`. An unknown ID gives `NOT_FOUND` (exit 4) and nothing is changed; an op on a
 block an earlier op removed, `check` on a block that is not a to-do, or `setText` on a block without text gives
-`INVALID_INPUT` (exit 2). Replacing or deleting a database, daily tasks or canvas frame block, or replacing a table with
+`INVALID_INPUT` (exit 2). Replacing or deleting a database, daily tasks, canvas frame or plugin block, or replacing a table with
 merged cells, colors or column widths, gives `CONFIRM_REQUIRED` (exit 2, the message says what would be lost): ask the
 user, then repeat with `--confirm`. Table cells have no IDs, so edit a table by replacing the table block with a
 Markdown table. For column layouts see "Columns" below. JSON: `{ "pageId", "applied", "newBlockIds": [[ids] per op] }`.
@@ -296,10 +309,12 @@ Ticks a to-do (`--off` unticks it). Same as one `check` op. Same JSON as `page e
 Inserts the Markdown after that block, at the top (`start`) or at the end. Same as one `insert` op. Same JSON as
 `page edit`.
 
-### `vellwyn page update <pageId> [--title <t>] [--parent <id>|root] [--body <md>|--file <path>|--stdin] [--reviewed] [--force]`
+### `vellwyn page update <pageId> [--title <t>] [--parent <id>|root] [--body <md>|--file <path>|--stdin] [--label <name> ... | --add-label <name> ... | --remove-label <name> ... | --clear-labels] [--create-labels] [--reviewed] [--force]`
 
-Changes only the fields you pass. **A body replaces the whole page body.** Refused (exit 2,
-`CONTAINS_PROTECTED_BLOCKS`) when the page holds an embedded database, a daily tasks list or a canvas frame, unless
+Changes only the fields you pass. **A body replaces the whole page body.** Labels work on pages,
+databases and rows (also encrypted ones): `--label` replaces the list, `--clear-labels` empties it, `--add-label` and
+`--remove-label` change it (not together with `--label`). Refused (exit 2,
+`CONTAINS_PROTECTED_BLOCKS`) when the page holds an embedded database, a daily tasks list, a canvas frame or a plugin block, unless
 `--force`. `--reviewed` marks the page as reviewed by a person: only on the user's say-so. A page in the Trash can't be
 edited. JSON: `{ "id", "title", "parentId", "path" }`.
 
@@ -313,6 +328,19 @@ The pages that link to this page (mentions, page links, canvas frames, URLs), no
 `{ "indexing", "backlinks": [{ "sourceId", "title", "path", "kind", "blockId", "context" }] }`. `kind` is `mention`,
 `pageLink`, `canvasFrame`, `url`, `database` or `date`; `context` is the line around the link. `indexing: true` means
 the workspace's links are still being collected, so the list may be partial: ask again shortly.
+
+## Public links
+
+A public link makes a page or database, with its sub-pages and files, readable by anyone who has the url. Only share when the user asked for it in the conversation. `page get` (`read_page`) reports `publicLink` `{ "url", "viaPageId" }` (`viaPageId` is the shared parent, `null` for the page's own link; the field is `null` when nothing above is shared); check it before writing private material.
+
+### `vellwyn share list`
+Every link in the workspace, newest first. Any token that can read. JSON: `{ "shares": [{ "pageId", "title", "kind", "url", "createdAt", "createdBy" }] }`.
+
+### `vellwyn share on <pageId>`
+Turns the link on and prints the url; JSON: `{ "pageId", "url", "created" }` (`created: false` when it was already on, same url). Needs a token that can share pages and an owner or admin, else `FORBIDDEN` (exit 3). A missing or trashed page is `NOT_FOUND` (exit 4); an end-to-end encrypted page, or one under it, is `ENCRYPTED` (exit 2). Listed in the activity log: `activity undo` turns it off again.
+
+### `vellwyn share off <pageId>`
+Turns the page's own link off; the old address never works again. JSON: `{ "pageId", "removed" }` (`false` when it had none). Same token and role as `share on`. A shared parent still covers the page. Cannot be undone from the activity log.
 
 ## Databases
 
@@ -344,7 +372,7 @@ before its Status, shown on its cards); give a `unique_id` property to replace i
 `--reviewed` clears that, only on the user's say-so).
 
 Property types: `text`, `number`, `select`, `multi_select`, `status`, `date`, `checkbox`, `person`, `url`,
-`created_time`, `created_by`, `edited_time`, `edited_by`, `started_time`, `completed_time`, `unique_id` (one per database; its prefix is the third part of `--prop-def`: `"ID:unique_id:VW"`). Select, multi-select and status
+`created_time`, `created_by`, `edited_time`, `edited_by`, `started_time`, `completed_time` (these two can be set in `--prop` on a task that shows one: an instant, no future, Completed on not before Started on, `INVALID_CELL` otherwise; empty is refused), `unique_id` (one per database; its prefix is the third part of `--prop-def`: `"ID:unique_id:VW"`). Select, multi-select and status
 take options (a status option may have a group: `todo`, `in_progress` or `done`). Option colors: `default`, `gray`,
 `brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`. Number formats: `plain`, `commas`, `percent`,
 `currency` (with `--currency <code>`, such as `EUR`). A database holds at most 100 properties, and a property at most 200
@@ -413,9 +441,11 @@ the error says how many rows were written. Prints the totals; JSON: `{ "database
 
 Moves a row to the Trash (restorable in the app). JSON: `{ "rowId", "databaseId", "trashed": true }`.
 
-### `vellwyn db view add <dbId> --name <n> [--type table|kanban] [--file <config.json>|--stdin]`
+### `vellwyn db view add <dbId> --name <n> [--type table|kanban] [--before <viewId>|--after <viewId>] [--file <config.json>|--stdin]`
 
-Adds a view. The config is a JSON object; `--name` and `--type` override it:
+Adds a view, last unless you give `--before <viewId>` or `--after <viewId>` (views are listed in tab order by
+`db get`). Giving both is `USAGE` (exit 2); a view ID that isn't in the database is `NOT_FOUND`. The config is a JSON
+object; `--name`, `--type`, `--before` and `--after` override it (it also takes `"before"` and `"after"`):
 
 ```json
 {
@@ -449,10 +479,14 @@ Operators by property type (`value` as shown; `is_empty` and `is_not_empty` take
 
 A wrong operator is refused with the valid ones for that type. JSON: `{ "databaseId", "view": { "id", "name", "type", "filter", "sorts", "groupBy", "columns" } }`.
 
-### `vellwyn db view update <dbId> <viewId> [--name <n>] [--type table|kanban] [--file <config.json>|--stdin]`
+### `vellwyn db view update <dbId> <viewId> [--name <n>] [--type table|kanban] [--before <viewId>|--after <viewId>] [--file <config.json>|--stdin]`
 
 Each part you give replaces that part of the view; the rest stays. `"filter": null` and `"groupBy": null` clear them,
 `"sorts": []` clears the sorts. Same JSON as `db view add`. View IDs are in `db get`.
+
+`--before <viewId>` or `--after <viewId>` moves the view's tab next to another view, alone or with other changes
+(`db view update <dbId> <viewId> --before <otherViewId>`). Both together is `USAGE`, an unknown view ID is `NOT_FOUND`,
+and the view's own ID is `INVALID_INPUT`. `activity undo` moves it back.
 
 ### `vellwyn db view delete <dbId> <viewId>`
 
@@ -476,14 +510,18 @@ some), "hint" (only when no task databases are picked) }`, where a task is `{ "r
 "databaseId", "title", "stage" (todo, in_progress or done), "option" }`. A bad zone or day gives exit 2. An encrypted
 task database is in `skipped` with reason `encrypted`.
 
-### `vellwyn tasks start <rowId>`
+### `vellwyn tasks start <rowId> [--at <time>] [--tz <zone>]`
 
-### `vellwyn tasks done <rowId>`
+### `vellwyn tasks done <rowId> [--at <time>] [--tz <zone>]`
 
 ### `vellwyn tasks todo <rowId>`
 
 Moves a task row to in progress, done or to do through its database's status or checkbox property, stamping Started on and
 Completed on. A checkbox database refuses `start` (exit 2), as does a database with no status or checkbox property.
+`--at` (MCP: `at`, `timeZone`) then sets the stamp of that stage by hand, Completed on for `done` and Started on for `start`,
+for a task finished earlier: `YYYY-MM-DD` (12:00 in the zone) or `YYYY-MM-DDTHH:mm` with Z or an offset; `--tz` (default: the
+machine's zone) reads a time without an offset. Not in the future, not before Started on, not after Completed on; `todo --at`
+and a bad time give exit 2. Started on is only for a status task (not a checkbox task).
 JSON: `{ "rowId", "databaseId", "title", "stage", "cells" }`. Logged as `row.stage`; undo it with `activity undo`.
 
 ## Changes
@@ -544,18 +582,52 @@ ask the user; `--force` applies to the whole batch), the error's own code otherw
 Reverses one change from the list. Refused with `UNDO_CONFLICT` (exit 2) when the item changed since; `--force` undoes
 anyway and overwrites those edits, so ask the user first. An undo is itself a change: it counts against the daily limit
 (`BUDGET_EXCEEDED`, exit 1) and can't be undone again. `INVALID_INPUT` when it was already undone or can't be undone.
-`ENCRYPTED` (exit 2) when the page has been end-to-end encrypted since. JSON: `{ "id", "undone": true }`.
+`ENCRYPTED` (exit 2) when the page was end-to-end encrypted after the change (title, icon and label changes made to a page that is already encrypted can be undone). JSON: `{ "id", "undone": true }`.
+
+## Import
+
+### `vellwyn import apple-notes --out <dir> [--account <name>] [--folder <name>] [--store <path>]`
+
+Exports Apple Notes on a Mac into a folder of Markdown files and attachments that the user imports in Vellwyn (**Settings > Import & export**, **Import…**, **Markdown / CSV**, **Pick folder**). Runs on macOS only, needs Node.js 22.13 or newer (or Bun), and needs no login or API token.
+
+Copies `NoteStore.sqlite` (and `-wal` / `-shm` when present) to a temporary directory and opens the copy read-write so Apple's live files are never touched; `SIGINT` and `SIGTERM` clean up the temporary copy.
+
+Flags:
+- `--out <dir>`: required output folder (resolved from the current working directory). Refused (`USAGE`, exit 2) if missing, the filesystem root, an existing file, a non-empty folder, or if `<resolved out>-report.txt` already exists. Checked before reading the database or writing anything.
+- `--account <name>`: export only this account (case-insensitive match, such as `iCloud` or `On My Mac`). When more than one account is in scope, each account gets a top-level folder; otherwise folders sit at the top of `--out`.
+- `--folder <name>`: export only this folder and its subfolders (case-insensitive bare name or `/`-separated path from the account root, such as `"Work/Projects"`). A bare name that matches multiple folders fails with `USAGE` (exit 2) and lists their full paths.
+- `--store <path>`: read an alternate store folder instead of `~/Library/Group Containers/group.com.apple.notes`.
+- `--json`: print the summary JSON instead of human-readable counts.
+
+**Full Disk Access (agent rule):** Reading the default Apple Notes store requires Full Disk Access for the terminal app. If macOS denies access (`NEEDS_FULL_DISK_ACCESS`, exit 3), stop and ask the user to turn on Full Disk Access themselves (**System Settings > Privacy & Security > Full Disk Access**, turn on their terminal app, quit and reopen it), run the command, and turn Full Disk Access off again afterwards. Never try to work around Full Disk Access, never copy or read `~/Library/Group Containers/group.com.apple.notes` directly, and never import the folder for them; tell them to import it once in Vellwyn (importing the same folder twice creates a second copy).
+
+Exit codes: `0` success; `1` `UNSUPPORTED_NOTES_VERSION` (unexpected database layout, names the macOS version) or `INTERNAL`; `2` `USAGE` (bad flags, invalid `--out`, existing report, ambiguous `--folder`), `UNSUPPORTED_PLATFORM` (not macOS), or `UNSUPPORTED_RUNTIME` (Node.js older than 22.13); `3` `NEEDS_FULL_DISK_ACCESS`; `4` `NOT_FOUND` (no `NoteStore.sqlite` in the store folder, or `--account` / `--folder` matched nothing); `130` `INTERRUPTED`.
+
+JSON summary:
+`{ "out", "report", "macosVersion", "notes", "folders", "emptyFolders", "attachments", "bytes", "skipped": { "locked", "missingBody", "oldFormat", "decodeError" }, "partial": { "missingAttachment", "unreadableTable", "unknownAttachment", "conversionFailed", "overSizeLimit" }, "durationMs" }`.
+Text output prints counts, paths, and the next step, never note titles or body text.
+
+Report file: written to `<resolved out>-report.txt` beside the output folder (never inside it). It records the date, CLI version, macOS version, counts, one line per skipped or partly exported note grouped by reason (`folderPath | title | detail`), and unknown inline attachment type counts.
+
+What is not carried over:
+- Locked (password-protected) notes: skipped and listed under `locked` (unlock in Notes and run again).
+- Recently Deleted notes, deletion-marked items, smart folders, and mail (IMAP) account notes outside `NoteStore.sqlite`: left out.
+- iCloud placeholder notes without a downloaded body (`missingBody`), legacy notes from before 2015 (`oldFormat`), and notes that fail to decode (`decodeError`): skipped and listed in the report.
+- Empty folders: counted in `emptyFolders` and not written.
+- Formatting not kept in Markdown or the importer: text colors, fonts, indentation on non-list body text, pinned state, shared members, and note order inside a folder.
+- Undownloaded iCloud attachments (`[Missing attachment: ...]`, `missingAttachment`), drawings without a fallback image (`[Drawing]`, `missingAttachment`), unreadable tables (`[Table that could not be read]`, `unreadableTable`), and unknown attachment types (`unknownAttachment`).
+- HEIC, HEIF, TIFF, and BMP images are converted to JPEG with `/usr/bin/sips`; if conversion fails, the original file is kept as a file link (`conversionFailed`). Files over 50 MiB and tables over 1,000 rows or 100 columns are flagged under `overSizeLimit` (the importer skips files over 50 MiB and trims larger tables). Note-to-note links outside the export become plain text.
 
 ## MCP (stdio)
 
 ### `vellwyn mcp [--profile <name>]`
 
-Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 39 tools (these, plus `read_attachment` (`hash`), `attach_file`, `read_canvas`, `edit_canvas`, `add_diagram`, `list_templates`, `daily_tasks` and `set_task_stage`):
+Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 42 tools (these, plus `read_attachment` (`hash`), `attach_file`, `read_canvas`, `edit_canvas`, `add_diagram`, `list_templates`, `daily_tasks` and `set_task_stage`):
 `workspace_info`, `list_tree`, `search_notes`, `read_page`, `create_page`, `append_page`, `edit_blocks` (`pageId`, `ops`, `confirm`), `update_page`, `trash_page`,
 `list_databases`, `query_database`, `upsert_database_row`, `upsert_database_rows` (`databaseId`, `rows`), `add_view`, `update_view`, `delete_view`, `create_database`, `add_database_property`,
 `update_database_property`, `delete_database_property`, `trash_database_row`, `list_activity` (`limit`, `cursor`,
 `tokenId`), `undo_activity` (one of `id`, `ids`, `since`; `force`), `list_trash` (`limit`, `cursor`), `restore` (`nodeId`), `list_unreviewed` (`by`, `limit`,
-`cursor`), `mark_reviewed` (`ids`), `capture` (`url`, `text`, `note`), `list_captures` (`status`, `limit`), `list_changes` (`since`, `cursor`, `limit`), `get_backlinks` (`pageId`). Vellwyn servers also expose the same tools over HTTP at
+`cursor`), `mark_reviewed` (`ids`), `capture` (`url`, `text`, `note`), `list_captures` (`status`, `limit`), `list_shares`, `share_page` (`pageId`), `unshare_page` (`pageId`), `list_changes` (`since`, `cursor`, `limit`), `get_backlinks` (`pageId`). Vellwyn servers also expose the same tools over HTTP at
 `/api/v1/mcp` with the same API token as a Bearer token. The tools take the flags as camelCase inputs: `createOptions` on
 `upsert_database_row`; `confirm`, `addOptions`, `updateOptions` (`name`, `newName`, `color`, `group`), `removeOptions` and `moveOptions`
 on `update_database_property`; `confirm` on `delete_database_property`; `properties` (`name`, `type`, `options`) on
