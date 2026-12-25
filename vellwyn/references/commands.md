@@ -165,8 +165,8 @@ Reads a page's canvas (MCP `read_canvas`: `pageId`, `frameId`, `detail`, `query`
 "mode", "trashed", "outline", "detail" ("summary" or "full"), "total", "counts", "pageNote", "frame", "elements", "edges",
 "frames", "regions", "matches", "truncated", "hint" }`. `elements` are in reading order: `{ "id", "type", "text", "frame",
 "size", "shape", "color", "madeBy" ("agent" or "person"), "box" {x,y,w,h}, "from" and "to" (connectors), "drawing" (pen
-strokes), "alt" (images), "file" (images, video and audio: the file hash), "neighbours" {left,right,above,below} }`; `neighbours` names the nearest element on each side
-(`above` is the one above it). `edges` are `{ "id", "from", "to", "label" }`. Up to 150 elements read in full; above that
+strokes), "alt" (images), "file" (images, video and audio: the file hash), "neighbours" {left,right,above,below} }`; a database table (`dbTable`) has its title as `text` and its columns as `rows` (`id`, `keys`, `name`, `type`, `note`); `neighbours` names the nearest element on each side
+(`above` is the one above it). `edges` are `{ "id", "from", "to", "label", "fromCard", "toCard" }` (the cards are the crow's foot ends, when set). Up to 150 elements read in full; above that
 the default is a summary: `frames` (title, counts, first texts) and `regions` (an 8 by 8
 grid for what is outside frames). `--frame` reads one frame in full, `--query` finds elements whose text holds every word
 (up to 100; `matches` counts them), both with neighbours. `--full` reads a whole board up to 5,000 elements; beyond that only
@@ -176,10 +176,12 @@ grid for what is outside frames). `--frame` reads one frame in full, `--query` f
 
 Draws Mermaid text on a canvas as shapes, connectors and frames, laid out for you, in one undo step (MCP `add_diagram`:
 `pageId`, `mermaid`, `place`). Supported: flowcharts (`graph` or `flowchart`, any direction, shapes, edge labels, dotted
-and thick links, `style` and `classDef` colors, subgraphs as titled frames) and state diagrams (`stateDiagram` or
-`stateDiagram-v2`, `[*]`, composite states). Other types (sequence, class, ER, gantt, pie) fail with
-`UNSUPPORTED_DIAGRAM`; a syntax error fails with `INVALID_INPUT` and the line; at most 300 nodes. `--place-json` takes the
-place words of `canvas edit`. The answer has `created`, `frameIds`, `nodeIds` (Mermaid node id to element id, to connect
+and thick links, `style` and `classDef` colors, subgraphs as titled frames), state diagrams (`stateDiagram` or
+`stateDiagram-v2`, `[*]`, composite states) and database diagrams (`erDiagram`: each entity becomes a `dbTable` with its
+columns, each relation a connector with crow's foot ends and its label). Other types (sequence, class, gantt, pie) fail
+with `UNSUPPORTED_DIAGRAM`; a syntax error fails with `INVALID_INPUT` and the line; at most 300 nodes or tables, and 200
+columns a table. `--place-json` takes the place words of `canvas edit`. The answer has `created`, `frameIds`, `nodeIds`
+(Mermaid node id or entity name to element id, to connect
 or restyle them with `canvas edit`), `summary`, `overlaps` / `overlapsMore` (pairs of element ids that overlap, possibly with elements already on the board; fix them with `canvas edit` `move`) and `activityId`; `activity undo` removes the whole diagram.
 
 ### `vellwyn canvas edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
@@ -198,19 +200,34 @@ Example:
 ] }
 ```
 
-Ops: `add` (`type` note, text, shape or frame; `text` is Markdown for a note and the title for a frame), `connect`
-(`from`, `to`, optional `fromSide`/`toSide`, `label`), `setText`, `style`, `move`, `resize`, `duplicate`, `delete`,
+Ops: `add` (`type` note, text, shape, frame or dbTable; `text` is Markdown for a note and the title for a frame or table), `connect`
+(`from`, `to`, optional `fromSide`/`toSide`, `label`), `setText`, `setRows`, `style`, `move`, `resize`, `duplicate`, `delete`,
 `arrange` (`ids` or `frameId`, `layout` grid, row, column, tree, flow or mindmap; tree and flow lay shapes out in layers along their connectors, with `direction` TB, BT, LR or RL; `mindmap` puts one centre in the middle with branches on both sides and takes no `direction`). Connectors go outward, centre to branch to leaf, and a mind map has exactly one centre. `ref` names a new element for later ops of the same call.
 `id`, `from`, `to` and place words take an element id or a ref. `place` is one of `{ "in": frame }`, `{ "rightOf" |
 "leftOf" | "above" | "below": id, "gap": n }`, `{ "newFrame": "Title" }`, `{ "at": { "x", "y" } }`. Style words by type: note and
 frame `color`; text `color`, `size` (s, m, l, xl), `align`, `bold`; shape `color`, `fill`, `shape`, `size`, `strokeStyle`,
 `strokeWidth` (1, 2, 4); connector `color`, `size`, `strokeStyle`, `strokeWidth`, `mode` (straight, elbow, curve),
-`startArrow`, `endArrow`. A word the type does not have gives `INVALID_INPUT` that lists the valid ones. Errors name the
+`startArrow`, `endArrow`, `fromCard`, `toCard`; table `color`. A word the type does not have gives `INVALID_INPUT` that lists the valid ones. Errors name the
 failing op as `ops[n]` and nothing is changed. `setText` on the page note (`page`) is refused; on a note holding a database,
 daily tasks, canvas frame or plugin block it needs `--confirm`. `delete` needs `--confirm` when more than 5 elements go, when a person made
 one, or when it is too big to undo (`CONFIRM_REQUIRED`, exit 2): ask the user first. `switchToCanvas` also opens the page as a
 canvas; `embedInPage` also shows a frame in the page body (the answer has `frameBlockId`). JSON: `{ "pageId", "refs",
 "created", "changed", "deleted", "frameBlockId", "overlaps", "overlapsMore", "summary", "activityId" }` (`overlaps` and `overlapsMore` only when elements overlap: fix them with `move` or `arrange`; the text output has an `Overlaps:` line); `activity undo <activityId>` reverses the call.
+
+Database tables: `add` with `"type": "dbTable"` takes `text` (title), `color`, `w` (never `h`: the height follows the rows)
+and `rows` (`name`, `type`, `keys` from `PK`, `FK`, `UK`, `note`, `ref`). `setRows` changes only the rows it names, in the
+order `remove` (row ids), `update` (`id` and the fields; a field left out stays, `""` or `[]` clears it, `after` moves the
+row), `add` (new rows, with optional `after` and `ref`). `after` is a row id, a row `ref` or `"start"`; without it a new row
+goes to the end. `fromCard` and `toCard` are `one`, `zero-or-one`, `one-or-more` or `zero-or-more`; an end has an arrow or
+a cardinality, not both. A table can connect to itself. Row ids come from `canvas get`.
+
+```json
+{ "ops": [
+  { "op": "add", "type": "dbTable", "text": "teams", "ref": "teams", "rows": [{ "name": "id", "type": "uuid", "keys": ["PK"] }] },
+  { "op": "setRows", "id": "<tableId>", "add": [{ "name": "team_id", "type": "uuid", "keys": ["FK"] }] },
+  { "op": "connect", "from": "<tableId>", "to": "teams", "fromCard": "zero-or-more", "toCard": "one" }
+] }
+```
 
 ### `vellwyn page append <pageId> (--body <md> | --file <path> | --stdin)`
 
