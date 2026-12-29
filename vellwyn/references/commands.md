@@ -25,7 +25,7 @@ own server is never sent to Cloud.
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Success                                                                                                                                           |
 | 1    | Other failure: network error, server error, rate limit (`RATE_LIMITED`, HTTP 429), the token's daily change limit (`BUDGET_EXCEEDED`, HTTP 429; the message holds the next allowed time) |
-| 2    | Usage or validation: unknown flag, missing value, bad cell value (`INVALID_CELL`), `INVALID_INPUT`, body over 512 KB, `CONTAINS_PROTECTED_BLOCKS`, `CONFIRM_REQUIRED`, `UNDO_CONFLICT`, `ENCRYPTED` (an end-to-end encrypted page, HTTP 409) |
+| 2    | Usage or validation: unknown flag, missing value, bad cell value (`INVALID_CELL`), `INVALID_INPUT`, body over 512 KB, `CONTAINS_PROTECTED_BLOCKS`, `CONFIRM_REQUIRED`, `UNDO_CONFLICT`, `ENCRYPTED` (an end-to-end encrypted page, HTTP 409), `PLUGIN_DOCUMENT` (writing the content of a plugin document, HTTP 409) |
 | 3    | Not logged in (`NOT_LOGGED_IN`), token rejected, read-only token used to write, plan or account problem                                           |
 | 4    | Not found (`NOT_FOUND`)                                                                                                                           |
 
@@ -145,7 +145,7 @@ The captures the token's owner made in this workspace, newest first (up to 200).
 ### `vellwyn page get <pageId> [--blocks] [--raw]`
 
 JSON: `{ "id", "title", "parentId", "path", "icon", "origin" (null, or { "by": "ai", "reviewed": bool }), "trashed",
-"mode" ("page" or "canvas"), "hint" (canvas pages, or pages holding a canvas), "isRow", "databaseId", "key" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "parentId",
+"mode" ("page" or "canvas"), "plugin" (`{ "id", "type", "name" }`, plugin documents only: `markdown` is then the preview text its plugin saved, and the content can't be written), "hint" (canvas pages, pages holding a canvas, or plugin documents), "isRow", "databaseId", "key" and "cells" (rows only), "createdAt", "updatedAt", "markdown", "blocks": [ { "id", "type", "parentId",
 "text", "markdown", "label", "checked" } ] (only with `--blocks`; `checked` only on to-do items, shown as `[x]` or `[ ]`) }`. `blocks` lists every block, nested ones included and also
 dividers, empty paragraphs and database, daily tasks and canvas frame blocks. `parentId` is the enclosing toggle,
 callout or list item, or the column for a block in a column (a `column` block's parent is its `columnList` layout,
@@ -155,18 +155,19 @@ exit 4.
 
 ### `vellwyn page create --title <t> [--parent <id>|--inbox] [--kind page|folder] [--canvas] [--body <md>|--file <path>|--stdin] [--label <name> ...] [--create-labels] [--as-user]`
 
-With `--canvas` the page opens as a canvas (whiteboard) and the body becomes its page note; pages only, not with `--template`. Also `vellwyn page create --template <id> [--title <t>]` for a page template (see `vellwyn templates`; no body with it, the title defaults to the template's name). Creates a page (default) or folder. `--inbox` uses the Inbox folder (the top level if the workspace has none). `--parent`
+With `--canvas` the page opens as a canvas (whiteboard) and the body becomes its page note; pages only, not with `--template`. To draw for a card or page that exists, don't create one: use its own canvas (`canvas edit`, `canvas diagram`, `canvas html` with its ID). Also `vellwyn page create --template <id> [--title <t>]` for a page template (see `vellwyn templates`; no body with it, the title defaults to the template's name). Creates a page (default) or folder. `--inbox` uses the Inbox folder (the top level if the workspace has none). `--parent`
 must be a folder or page. Folders ignore the body and can't have labels. `--label` (repeatable, pages only) sets labels that exist already; `--create-labels` creates missing ones (only when the person asks). Without `--as-user` the page is marked as written by AI.
 JSON: `{ "id", "kind", "title", "parentId", "path" }` and `"mode": "canvas"` for a canvas page.
 
 ### `vellwyn canvas get <pageId> [--frame <id>] [--full] [--query <text>]`
 
-Reads a page's canvas (MCP `read_canvas`: `pageId`, `frameId`, `detail`, `query`). Works on a trashed page. JSON: `{ "pageId", "title",
+Reads a page's canvas (MCP `read_canvas`: `pageId`, `frameId`, `detail`, `query`). Every page has one, database rows too: `<pageId>` takes a row's ID or key in all `canvas` commands, whatever the page's `mode`. Works on a trashed page. JSON: `{ "pageId", "title",
 "mode", "trashed", "outline", "detail" ("summary" or "full"), "total", "counts", "pageNote", "frame", "elements", "edges",
 "frames", "regions", "matches", "truncated", "hint" }`. `elements` are in reading order: `{ "id", "type", "text", "frame",
 "size", "shape", "color", "madeBy" ("agent" or "person"), "box" {x,y,w,h}, "from" and "to" (connectors), "drawing" (pen
-strokes), "alt" (images), "file" (images, video and audio: the file hash), "neighbours" {left,right,above,below} }`; a database table (`dbTable`) has its title as `text` and its columns as `rows` (`id`, `keys`, `name`, `type`, `note`); `neighbours` names the nearest element on each side
-(`above` is the one above it). `edges` are `{ "id", "from", "to", "label", "fromCard", "toCard" }` (the cards are the crow's foot ends, when set). Up to 150 elements read in full; above that
+strokes), "alt" (images), "file" (images, video, audio and HTML mockups: the file hash), "neighbours" {left,right,above,below} }`; a database table (`dbTable`) has its title as `text` and its columns as `rows` (`id`, `keys`, `name`, `type`, `note`); a sequence diagram (`sequence`) has its title, or its
+participants' names, as `text`, then `participants` (`id`, `name`, `kind`) and `steps` in order; a class box (`classBox`) has its name as `text`, `stereotype` and `members` (`id`, `part` attribute or method, `text`, `static`, `abstract`); `neighbours` names the nearest element on each side
+(`above` is the one above it). `edges` are `{ "id", "from", "to", "label", "fromCard", "toCard", "fromMark", "toMark", "fromText", "toText" }` (the cards are the crow's foot ends, the marks the UML ends `inherit`, `compose` or `aggregate`, and the texts the short text at each end, when set). Up to 150 elements read in full; above that
 the default is a summary: `frames` (title, counts, first texts) and `regions` (an 8 by 8
 grid for what is outside frames). `--frame` reads one frame in full, `--query` finds elements whose text holds every word
 (up to 100; `matches` counts them), both with neighbours. `--full` reads a whole board up to 5,000 elements; beyond that only
@@ -177,12 +178,44 @@ grid for what is outside frames). `--frame` reads one frame in full, `--query` f
 Draws Mermaid text on a canvas as shapes, connectors and frames, laid out for you, in one undo step (MCP `add_diagram`:
 `pageId`, `mermaid`, `place`). Supported: flowcharts (`graph` or `flowchart`, any direction, shapes, edge labels, dotted
 and thick links, `style` and `classDef` colors, subgraphs as titled frames), state diagrams (`stateDiagram` or
-`stateDiagram-v2`, `[*]`, composite states) and database diagrams (`erDiagram`: each entity becomes a `dbTable` with its
-columns, each relation a connector with crow's foot ends and its label). Other types (sequence, class, gantt, pie) fail
-with `UNSUPPORTED_DIAGRAM`; a syntax error fails with `INVALID_INPUT` and the line; at most 300 nodes or tables, and 200
-columns a table. `--place-json` takes the place words of `canvas edit`. The answer has `created`, `frameIds`, `nodeIds`
+`stateDiagram-v2`, `[*]`, composite states), database diagrams (`erDiagram`: each entity becomes a `dbTable` with its
+columns, each relation a connector with crow's foot ends and its label), class diagrams (`classDiagram`: each class becomes a
+`classBox` with its members, each relation a connector with UML ends, namespaces become frames) and sequence diagrams (`sequenceDiagram`: one
+`sequence` element with participants, messages, activations, notes and `loop`, `alt`, `opt`, `par`, `critical` and `break`
+blocks; at most 30 participants and 300 steps). Also: mind maps (`mindmap`: shapes joined by curved lines), C4 (`C4Context`, `C4Container`, `C4Component`, `C4Dynamic`,
+`C4Deployment`: shapes with name, type and description, boundaries and deployment nodes as frames; only the last of
+several relations from one item to another is kept, and `C4Dynamic` numbers are lost), architecture (`architecture-beta`,
+not `architecture`: services, junctions, groups as frames; icons and line sides are left out) and requirement diagrams
+(`requirementDiagram`). The answer's summary names what was left out. Other types (gantt, pie) fail with `UNSUPPORTED_DIAGRAM`; a syntax error fails with `INVALID_INPUT` and the line; at most 300 nodes or tables, 200
+columns a table and 200 members a class. For a sequence diagram `created` holds its one element id, `nodeIds` is empty and `participantIds` maps Mermaid participant
+ids to participant ids inside the element (for `setSequence`; `connect` can't use them). `--place-json` takes the place words of `canvas edit`. The answer has `created`, `frameIds`, `nodeIds`
 (Mermaid node id or entity name to element id, to connect
 or restyle them with `canvas edit`), `summary`, `overlaps` / `overlapsMore` (pairs of element ids that overlap, possibly with elements already on the board; fix them with `canvas edit` `move`) and `activityId`; `activity undo` removes the whole diagram.
+
+### `vellwyn canvas html <pageId> (--file <mockup.html> | --stdin) [--replace <elementId>] [--name <name>] [--screen phone|tablet|desktop|element|<width>] [--place-json <json>]`
+
+Puts one self-contained HTML file on a canvas, or with `--replace` changes the file of an HTML element of that page, in one
+undo step (MCP `add_html`). The file is at most 5 MB. `--screen` is the width it is laid out at: `phone` (390), `tablet`
+(820), `desktop` (1280, the default for a new one), `element` (the element's own width) or a number from 240 to 3840.
+For a fixed-size design use its width in pixels (1080 for a 1080 x 1080 post) and give the page that exact size. The
+user can save it as a PNG in the app (select it, **Download as image**); the image gets the element's name,
+which is `--name` or, without it, the file's `<title>`.
+With `--replace`, a name, screen or place you leave out stays. A new element's height follows its content: it is set when
+someone opens the canvas in an app that runs the page, and until then the element is 600 tall, so leave room below it. An
+`h` (`add_html`, or `resize` in `canvas edit`) gives a fixed height instead; don't set one for a fixed-size design. JSON: `{ "pageId", "title", "elementId", "name", "file",
+"size", "mime", "warnings", "activityId" }`. `warnings` say what will not load (the element is still made) and go to stderr
+without `--json`. `activity undo` takes it back.
+
+The MCP tool `add_html` takes `pageId`, `html`, `name`, `screen`, `w`, `h`, `place`, `elementId` and `edits`
+(`[{ "old", "new" }]`, 1 to 100, applied in order, all or nothing, each `old` exactly once in the file; only with
+`elementId` and without `html`). Its request is at most 512 KB: add a larger file with the CLI. With `elementId` and
+neither `html` nor `edits` only the name, screen, size or place change. To read the code call `read_attachment` with the
+element's `file`, `as: "text"`, and `offset` and `limit` in characters (default and most 100,000): it answers `{ "text",
+"offset", "limit", "total", "truncated" }`.
+
+Errors (exit 2): `EDIT_NOT_FOUND`; `EDIT_NOT_UNIQUE` (make `old` longer); `HTML_CHANGED` (someone replaced the file:
+read it again); `PAYLOAD_TOO_LARGE`; `NOT_TEXT` (`as: "text"` on a file that is not UTF-8 text). `NOT_FOUND` for an element
+that is not on the page.
 
 ### `vellwyn canvas edit <pageId> (--ops-file <ops.json> | --stdin) [--confirm]`
 
@@ -200,14 +233,14 @@ Example:
 ] }
 ```
 
-Ops: `add` (`type` note, text, shape, frame or dbTable; `text` is Markdown for a note and the title for a frame or table), `connect`
-(`from`, `to`, optional `fromSide`/`toSide`, `label`), `setText`, `setRows`, `style`, `move`, `resize`, `duplicate`, `delete`,
+Ops: `add` (`type` note, text, shape, frame, dbTable, classBox or sequence; `text` is Markdown for a note, the title for a frame, table or sequence diagram and the name for a class box), `connect`
+(`from`, `to`, optional `fromSide`/`toSide`, `label`), `setText`, `setRows`, `setMembers`, `setSequence`, `style`, `move`, `resize`, `duplicate`, `delete`,
 `arrange` (`ids` or `frameId`, `layout` grid, row, column, tree, flow or mindmap; tree and flow lay shapes out in layers along their connectors, with `direction` TB, BT, LR or RL; `mindmap` puts one centre in the middle with branches on both sides and takes no `direction`). Connectors go outward, centre to branch to leaf, and a mind map has exactly one centre. `ref` names a new element for later ops of the same call.
 `id`, `from`, `to` and place words take an element id or a ref. `place` is one of `{ "in": frame }`, `{ "rightOf" |
 "leftOf" | "above" | "below": id, "gap": n }`, `{ "newFrame": "Title" }`, `{ "at": { "x", "y" } }`. Style words by type: note and
 frame `color`; text `color`, `size` (s, m, l, xl), `align`, `bold`; shape `color`, `fill`, `shape`, `size`, `strokeStyle`,
 `strokeWidth` (1, 2, 4); connector `color`, `size`, `strokeStyle`, `strokeWidth`, `mode` (straight, elbow, curve),
-`startArrow`, `endArrow`, `fromCard`, `toCard`; table `color`. A word the type does not have gives `INVALID_INPUT` that lists the valid ones. Errors name the
+`startArrow`, `endArrow`, `fromCard`, `toCard`, `fromMark`, `toMark`, `fromText`, `toText`; table `color`; class box `color`; sequence `color`, `numbered` (true or false). A word the type does not have gives `INVALID_INPUT` that lists the valid ones. Errors name the
 failing op as `ops[n]` and nothing is changed. `setText` on the page note (`page`) is refused; on a note holding a database,
 daily tasks, canvas frame or plugin block it needs `--confirm`. `delete` needs `--confirm` when more than 5 elements go, when a person made
 one, or when it is too big to undo (`CONFIRM_REQUIRED`, exit 2): ask the user first. `switchToCanvas` also opens the page as a
@@ -219,13 +252,53 @@ and `rows` (`name`, `type`, `keys` from `PK`, `FK`, `UK`, `note`, `ref`). `setRo
 order `remove` (row ids), `update` (`id` and the fields; a field left out stays, `""` or `[]` clears it, `after` moves the
 row), `add` (new rows, with optional `after` and `ref`). `after` is a row id, a row `ref` or `"start"`; without it a new row
 goes to the end. `fromCard` and `toCard` are `one`, `zero-or-one`, `one-or-more` or `zero-or-more`; an end has an arrow or
-a cardinality, not both. A table can connect to itself. Row ids come from `canvas get`.
+a cardinality, not both. `startArrow` or `endArrow` `none` with no cardinality or mark in the same op empties that end. A table can connect to itself. Row ids come from `canvas get`.
 
 ```json
 { "ops": [
   { "op": "add", "type": "dbTable", "text": "teams", "ref": "teams", "rows": [{ "name": "id", "type": "uuid", "keys": ["PK"] }] },
   { "op": "setRows", "id": "<tableId>", "add": [{ "name": "team_id", "type": "uuid", "keys": ["FK"] }] },
   { "op": "connect", "from": "<tableId>", "to": "teams", "fromCard": "zero-or-more", "toCard": "one" }
+] }
+```
+
+Class boxes: `add` with `"type": "classBox"` takes `text` (the class name), `stereotype` (such as `interface`, at most 60
+characters), `color`, `w` (never `h`) and `members`: `part` (`attribute` or `method`, required), `text` (one line such as
+`+deposit(amount: int): bool`, at most 200 characters), `static`, `abstract`, `ref`; at most 200. `setMembers` follows the
+rules of `setRows` (`remove`, `update`, `add`, all or nothing), with `after` inside the member's own section (`"start"` is
+its top; a changed `part` moves the member to the end of the other one), and takes `stereotype` (`""` removes it).
+`fromMark` and `toMark` are `inherit`, `compose` or `aggregate`: the UML end drawn at that element, instead of an arrow or
+a cardinality (two kinds on one end are `INVALID_INPUT`). `fromText` and `toText` are short texts at an end, at most 20
+characters (`""` clears). A class box can connect to itself.
+
+```json
+{ "ops": [
+  { "op": "add", "type": "classBox", "text": "Shape", "stereotype": "interface", "ref": "shape", "members": [{ "part": "method", "text": "+area(): number" }] },
+  { "op": "add", "type": "classBox", "text": "Circle", "ref": "circle", "place": { "below": "shape" } },
+  { "op": "connect", "from": "circle", "to": "shape", "toMark": "inherit" }
+] }
+```
+
+Sequence diagrams: one element that lays itself out (no `w` or `h`, `resize` is refused). `add` with `"type": "sequence"`
+takes `text` (title), `color`, `numbered`, `participants` (at least one, at most 30: `name`, `kind` box, person or
+database, `ref`) and `steps` (optional, at most 300). A step is `message` (`from`, `to`, `text`, `line` solid or dashed,
+`head` filled, open, cross or none, `both`), `note` (`from`, `to`, `place` left, right or over, `text`), `activate` or
+`deactivate` (`who`), `group` (`group` loop, alt, opt, par, critical or break, `text`), `branch` (`text`; only inside alt,
+par or critical) or `end`. `from`, `to` and `who` are participant ids or refs.
+
+`setSequence` changes only what it names, all or nothing: `participants` and `steps`, each with `remove` (ids), `update`
+(`id` and the fields, `after`) and `add` (`after`, `ref`). `after` is an id, a ref or `"start"`; without it a new entry
+goes to the end. Participants are added and updated first, then steps removed, updated and added, then participants
+removed: remove a participant in the same op as the messages, notes and activations that use it. Removing a group also
+removes its branches and `end`; the steps inside stay. Every group needs an `end`, and `deactivate` needs an active
+participant. `setText` sets the title. `canvas get` gives `participants` and `steps` with their ids.
+
+```json
+{ "ops": [
+  { "op": "add", "type": "sequence", "text": "Login", "ref": "login",
+    "participants": [{ "name": "User", "kind": "person", "ref": "u" }, { "name": "API", "ref": "api" }],
+    "steps": [{ "kind": "message", "from": "u", "to": "api", "text": "sign in" }] },
+  { "op": "setSequence", "id": "login", "steps": { "add": [{ "kind": "message", "from": "api", "to": "u", "text": "ok", "line": "dashed" }] } }
 ] }
 ```
 
@@ -244,9 +317,9 @@ workspace's storage is full the answer is `QUOTA_EXCEEDED` (HTTP 507, exit 3): t
 `activity undo` removes the block (the file stays until the app's file cleanup). The MCP tool `attach_file` takes
 `pageId`, `filename`, `base64` (at most 5 MB decoded) and optional `after`, `canvas` and `place`.
 
-With `--canvas` an image, video or audio file goes on the page's canvas instead (an image at most 800 wide, a video 640 x 360, an audio card 240 to 960 wide with a fixed height; JSON `{ "elementId", "hash", "mime", "size",
+With `--canvas` a `.html` file becomes an HTML element (JSON `"kind": "html"` with `warnings`; see `canvas html`), and an image, video or audio file goes on the page's canvas instead (an image at most 800 wide, a video 640 x 360, an audio card 240 to 960 wide with a fixed height; JSON `{ "elementId", "hash", "mime", "size",
 "kind": "image" | "video" | "audio", "canvas": true }`); `--place-json '{"rightOf":"<id>"}'` takes the place words of `canvas edit`, default the next free
-spot. Images, video and audio only, otherwise `INVALID_INPUT`; not together with `--after`. Undo with `activity undo` removes the element.
+spot. Images, video, audio and `.html` only, otherwise `INVALID_INPUT`; not together with `--after`. Undo with `activity undo` removes the element.
 
 ### `vellwyn attachment get <hash|blob:hash> [--out <path>] [--force]`
 
@@ -275,7 +348,7 @@ object `{ "ops": [...] }`. Ops, run in order:
   shows a canvas frame in the page as a block (`pageId` is the page whose canvas holds the frame, default this page; no
   confirm needed). A missing page or frame gives `NOT_FOUND`, an element that is not a frame `INVALID_INPUT`.
 - `{ "databaseBlock": { "databaseId": "<id>" }, "after": "<blockId>" | "start" | "end" }` shows an existing database
-  (a table or board) in the page; its rows and views are shared with every other place it is shown. Get the ID from
+  in the page; its rows and views are shared with every other place it is shown. Get the ID from
   `db list` or `search`. No confirm needed. A missing or trashed database gives `NOT_FOUND`, a page or folder ID
   `INVALID_INPUT`.
 
@@ -377,6 +450,23 @@ An end-to-end encrypted database answers `"encrypted": true` with empty `propert
 by creation) carry `"encrypted": true`, their title, icon and key, and empty `cells`; `--search` matches titles, and
 `--view` is `ENCRYPTED`.
 
+With `--view` on a chart view the JSON also has `chart`, the numbers on screen (text output prints them as a short list):
+
+```json
+{ "kind": "bar", "measure": "Sum of Price", "groupBy": "Status", "series": "Priority", "timeZone": "UTC",
+  "total": 12400, "rowCount": 48,
+  "groups": [ { "name": "In progress", "value": 5200, "rowCount": 21,
+    "series": [ { "name": "High", "value": 3100, "rowCount": 9 }, { "name": "Low", "value": 2100, "rowCount": 12 } ] } ],
+  "notes": [ "Rows with several Tags count in each of them." ] }
+```
+
+It covers every row of the view (its filters and your `--search`), whatever `--limit` and `--offset` are. `series` is
+there only when the chart is split. `value` and `total` are `null` when there are rows but no numbers. With a date
+grouping, `by` is the step used (too many steps use a larger one) and names are `2026-12-21` (a day, or the Monday of a
+week), `2026-12`, `2026-Q4` or `2026`. Names such as "No Status" and "Other" are in English; a person who is no longer a
+member is "Unknown user". The CLI and the MCP server group dates in UTC (`timeZone`), so a row near midnight can fall on
+another day than on the user's screen. A number chart without a date grouping has empty `groups`: read `total`.
+
 ### `vellwyn db create --title <t> [--parent <id>|--inbox] [--kanban] [--prop-def "Name:type[:opt1,opt2]" ...]`
 
 Creates a database: a table, or a board with `--kanban`. `--inbox` or `--parent <id>` (a folder or page, never a
@@ -391,7 +481,8 @@ before its Status, shown on its cards); give a `unique_id` property to replace i
 Property types: `text`, `number`, `select`, `multi_select`, `status`, `date`, `checkbox`, `person`, `url`,
 `created_time`, `created_by`, `edited_time`, `edited_by`, `started_time`, `completed_time` (these two can be set in `--prop` on a task that shows one: an instant, no future, Completed on not before Started on, `INVALID_CELL` otherwise; empty is refused), `unique_id` (one per database; its prefix is the third part of `--prop-def`: `"ID:unique_id:VW"`). Select, multi-select and status
 take options (a status option may have a group: `todo`, `in_progress` or `done`). Option colors: `default`, `gray`,
-`brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`. Number formats: `plain`, `commas`, `percent`,
+`brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`, or a custom `#rrggbb` (six hex digits, stored
+lowercase), for example `--recolor-option "Done=#1b6ef3"`. Number formats: `plain`, `commas`, `percent`,
 `currency` (with `--currency <code>`, such as `EUR`). A database holds at most 100 properties, and a property at most 200
 options.
 
@@ -458,7 +549,7 @@ the error says how many rows were written. Prints the totals; JSON: `{ "database
 
 Moves a row to the Trash (restorable in the app). JSON: `{ "rowId", "databaseId", "trashed": true }`.
 
-### `vellwyn db view add <dbId> --name <n> [--type table|kanban] [--before <viewId>|--after <viewId>] [--file <config.json>|--stdin]`
+### `vellwyn db view add <dbId> --name <n> [--type table|kanban|gallery|list|chart] [--before <viewId>|--after <viewId>] [--file <config.json>|--stdin]`
 
 Adds a view, last unless you give `--before <viewId>` or `--after <viewId>` (views are listed in tab order by
 `db get`). Giving both is `USAGE` (exit 2); a view ID that isn't in the database is `NOT_FOUND`. The config is a JSON
@@ -494,12 +585,51 @@ Operators by property type (`value` as shown; `is_empty` and `is_not_empty` take
 | checkbox | `checked`, `not_checked` |
 | date, created time, edited time | `is`, `before`, `after`, `on_or_before`, `on_or_after` (`YYYY-MM-DD`), `within` (`past_week`, `past_month`, `next_week`, `next_month`, `today`), `is_empty`, `is_not_empty` |
 
-A wrong operator is refused with the valid ones for that type. JSON: `{ "databaseId", "view": { "id", "name", "type", "filter", "sorts", "groupBy", "columns" } }`.
+The view types (`--type`, default `table`): `table` (rows and columns), `kanban` (a board), `gallery` (cards; a card's
+picture is the first image in the row's page) and `list` (one line per row). A gallery also takes these in the config:
 
-### `vellwyn db view update <dbId> <viewId> [--name <n>] [--type table|kanban] [--before <viewId>|--after <viewId>] [--file <config.json>|--stdin]`
+| Field | Values | Default |
+| --- | --- | --- |
+| `cardPreview` | `content` (the page's first image, else other page content), `cover` (the page cover), `none` | `content` |
+| `cardSize` | `small`, `medium`, `large` | `medium` |
+| `fitImage` | `true` (show the whole image), `false` | `false` |
+
+On any other view type these three are refused with `INVALID_INPUT` (exit 2); in a `db view update` the type that counts
+is the one after the change. A gallery read back always shows all three.
+
+A `chart` view takes `chart` in the config, never `groupBy`:
+
+```json
+{ "chart": { "kind": "bar", "groupBy": { "property": "Due", "by": "month" }, "series": { "property": "Priority" },
+  "measure": { "calculate": "sum", "property": "Price" } } }
+```
+
+| Field | Values | Default | Works with |
+| --- | --- | --- | --- |
+| `kind` | `bar`, `bar_horizontal`, `line`, `donut`, `number` | `bar` | `line` needs a date `groupBy`; `donut` needs `count` or `sum` |
+| `groupBy` | `{ "property", "by"? }` or `null` | the view's board grouping, else a suitable property | select, status, multi-select, person, created by, edited by, checkbox, text and date properties; `by` (`auto`, `day`, `week`, `month`, `quarter`, `year`) only for dates; `null` only for `number` |
+| `series` | `{ "property" }` or `null` | none | `bar`, `bar_horizontal`, `line`; not a date, not the `groupBy` property |
+| `measure` | `{ "calculate", "property"? }` | `count` | `count`, `sum`, `average`, `median`, `min`, `max`; all but `count` need a number `property` |
+| `sort` | `natural`, `value_desc`, `value_asc`, `name` | `natural` | `groupBy` that is not a date |
+| `layout` | `stacked`, `side_by_side`, `percent` | `stacked` | bar charts with a `series`; `stacked` and `percent` only for `count` and `sum` |
+| `color` | `options`, or a color name | `options` | charts without a `series` |
+| `line` | `{ "type": "average" }`, `{ "type": "target", "value": 10 }` or `null` | none | date `groupBy`, not `percent`; `average` not with a `series` or `runningTotal` |
+| `runningTotal` | `true`, `false` | `false` | date `groupBy` with `count` or `sum` |
+| `area` | `true`, `false` | `false` | `line` without a `series` |
+| `hideEmpty` | `true`, `false` | `false` | `groupBy` on select, status, multi-select or checkbox (not `donut`) |
+| `showValues` | `true`, `false` | `true` | any chart |
+
+Only the parts you give change. A part that would have no effect, or that makes the kind impossible, is refused with
+`INVALID_INPUT` and the reason; an older setting that merely stops applying is kept and ignored. A donut with negative
+values, or a `percent` layout with them, is drawn as plain bars and says so in `notes`. A chart view reads back with all
+of these as they apply.
+
+A wrong operator is refused with the valid ones for that type. JSON: `{ "databaseId", "view": { "id", "name", "type", "filter", "sorts", "groupBy", "columns" } }`, for a gallery also `cardPreview`, `cardSize` and `fitImage`, and for a chart `chart` (and no `groupBy`).
+
+### `vellwyn db view update <dbId> <viewId> [--name <n>] [--type table|kanban|gallery|list|chart] [--before <viewId>|--after <viewId>] [--file <config.json>|--stdin]`
 
 Each part you give replaces that part of the view; the rest stays. `"filter": null` and `"groupBy": null` clear them,
-`"sorts": []` clears the sorts. Same JSON as `db view add`. View IDs are in `db get`.
+`"sorts": []` clears the sorts. In `chart`, `"series": null` and `"line": null` remove them. Same JSON as `db view add`. View IDs are in `db get`.
 
 `--before <viewId>` or `--after <viewId>` moves the view's tab next to another view, alone or with other changes
 (`db view update <dbId> <viewId> --before <otherViewId>`). Both together is `USAGE`, an unknown view ID is `NOT_FOUND`,
@@ -639,7 +769,7 @@ What is not carried over:
 
 ### `vellwyn mcp [--profile <name>]`
 
-Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 42 tools (these, plus `read_attachment` (`hash`), `attach_file`, `read_canvas`, `edit_canvas`, `add_diagram`, `list_templates`, `daily_tasks` and `set_task_stage`):
+Runs an MCP server on stdin and stdout for an MCP-capable agent, using the same profile. It offers 43 tools (these, plus `read_attachment` (`hash`, `as`, `offset`, `limit`), `add_html`, `attach_file`, `read_canvas`, `edit_canvas`, `add_diagram`, `list_templates`, `daily_tasks` and `set_task_stage`):
 `workspace_info`, `list_tree`, `search_notes`, `read_page`, `create_page`, `append_page`, `edit_blocks` (`pageId`, `ops`, `confirm`), `update_page`, `trash_page`,
 `list_databases`, `query_database`, `upsert_database_row`, `upsert_database_rows` (`databaseId`, `rows`), `add_view`, `update_view`, `delete_view`, `create_database`, `add_database_property`,
 `update_database_property`, `delete_database_property`, `trash_database_row`, `list_activity` (`limit`, `cursor`,
